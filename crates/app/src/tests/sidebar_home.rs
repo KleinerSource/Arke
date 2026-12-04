@@ -228,10 +228,14 @@ fn network_drives_and_shares_show_usage_on_home_and_sidebar(cx: &mut TestAppCont
     cx.run_until_parked();
 
     let (z_text, unc_text) = (home_space_text(z_space), home_space_text(unc_space));
-    let lead = cx.debug_bounds("crumb-roots").expect("crumb-roots is drawn");
+    let lead = cx
+        .debug_bounds("crumb-roots")
+        .expect("crumb-roots is drawn");
     cx.simulate_click(lead.center(), gpui::Modifiers::none());
     cx.run_until_parked();
-    let rows = view.update(cx, |v, _| v.path_popup_rows_for_test()).unwrap();
+    let rows = view
+        .update(cx, |v, _| v.path_popup_rows_for_test())
+        .unwrap();
     let has_row = |needle: &str, expect: Option<&str>| {
         assert!(
             rows.iter()
@@ -253,13 +257,22 @@ fn network_drives_and_shares_show_usage_on_home_and_sidebar(cx: &mut TestAppCont
         .filter(|n| n.role() == "Button")
         .map(|n| n.label().to_owned())
         .collect();
-    assert!(labels.iter().any(|l| l.contains("Z:") && l.contains(&z_text)), "{labels:?}");
     assert!(
-        labels.iter().any(|l| l.contains(r"\\nas\docs") && l.contains(&unc_text)),
+        labels
+            .iter()
+            .any(|l| l.contains("Z:") && l.contains(&z_text)),
         "{labels:?}"
     );
     assert!(
-        labels.iter().any(|l| l.contains("Y:") && !l.contains(&z_text) && !l.contains(&unc_text)),
+        labels
+            .iter()
+            .any(|l| l.contains(r"\\nas\docs") && l.contains(&unc_text)),
+        "{labels:?}"
+    );
+    assert!(
+        labels
+            .iter()
+            .any(|l| l.contains("Y:") && !l.contains(&z_text) && !l.contains(&unc_text)),
         "{labels:?}"
     );
     assert!(cx.debug_bounds("drive usage bar").is_some());

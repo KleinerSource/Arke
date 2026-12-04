@@ -1746,7 +1746,10 @@ impl Render for HomePage {
             .collect();
         for share in self.shares.iter().filter(|_| !network_hidden) {
             let share_key = arke_core::path::key(share);
-            if !net.iter().any(|c| arke_core::path::key(&c.path) == share_key) {
+            if !net
+                .iter()
+                .any(|c| arke_core::path::key(&c.path) == share_key)
+            {
                 net.push(NetCard {
                     label: crate::place_names::shown_name(&self.names, share)
                         .unwrap_or_else(|| share.display().to_string()),
