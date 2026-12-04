@@ -1035,6 +1035,17 @@ impl Shell for RemoteShell {
     fn disk_spaces(&self, roots: &[PathBuf]) -> Vec<(PathBuf, (u64, u64))> {
         self.inner.disk_spaces(roots)
     }
+    fn network_disk_spaces(&self, roots: &[PathBuf]) -> Vec<(PathBuf, (u64, u64))> {
+        let local: Vec<PathBuf> = roots
+            .iter()
+            .filter(|p| remote(p).is_none())
+            .cloned()
+            .collect();
+        if local.is_empty() {
+            return Vec::new();
+        }
+        self.inner.network_disk_spaces(&local)
+    }
     fn open(&self, path: &Path, sort: Option<arke_core::SortSpec>) -> Result<(), ShellError> {
         match remote(path) {
             // A downloaded copy has no folder to step through.

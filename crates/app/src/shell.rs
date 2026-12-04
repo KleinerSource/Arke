@@ -561,7 +561,8 @@ pub(crate) struct Place {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlaceKind {
     Folder(KnownFolder),
-    /// `space` is (free, total) bytes, queried only for fixed local disks.
+    /// `space` is (free, total) bytes; fixed, removable and optical disks are queried with places,
+    /// while network drives are queried asynchronously in the background.
     Drive {
         remote: bool,
         space: Option<(u64, u64)>,
@@ -766,6 +767,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn disk_spaces(&self, roots: &[PathBuf]) -> Vec<(PathBuf, (u64, u64))> {
         let _ = roots;
         Vec::new()
+    }
+    /// Requeries (free, total) bytes for network drives and UNC shares.
+    /// Runs queries concurrently with a timeout so an offline server cannot stall the rest.
+    /// Background thread.
+    fn network_disk_spaces(&self, roots: &[PathBuf]) -> Vec<(PathBuf, (u64, u64))> {
+        self.disk_spaces(roots)
     }
     /// Opens a file with its default program. Background thread (runs shell extensions and other third-party code).
     /// `sort` is the order of the folder view it is opened from: viewers that step through the folder (Photos'

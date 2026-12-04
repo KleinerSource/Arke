@@ -864,6 +864,9 @@ pub(crate) struct Explorer {
     /// The sidebar's places, shared: the sidebar, the rail and Home take them on every frame,
     /// before drawing needs `cx` to itself, and a copy of the list would be made each time.
     pub(crate) places: Arc<[Place]>,
+    /// Queried (free, total) bytes for UNC shares in `settings.net_places`, keyed by
+    /// `arke_core::path::key`. Shared via `Arc` so Home and Sidebar read it without copying.
+    pub(crate) share_spaces: Arc<std::collections::HashMap<String, (u64, u64)>>,
     pub(crate) pane: PaneInfo,
     /// Dual pane folder compare: how this pane's items differ from the other side's, by name.
     /// Dropped on navigation.
@@ -1196,6 +1199,7 @@ impl Explorer {
             ops_list: op_view::OpsList::default(),
             notice: view::toasts::Notice::new(),
             places: Arc::default(),
+            share_spaces: Arc::default(),
             pane: PaneInfo::default(),
             compare: None,
             press: Press::default(),
@@ -1366,7 +1370,24 @@ impl Explorer {
                 self.update_search(cx);
             }
         }
+        self.sync_share_spaces(&settings.net_places);
         cx.notify();
+    }
+
+    /// Prunes removed shares from `share_spaces` and fetches capacity for newly added ones.
+    fn sync_share_spaces(&mut self, net_places: &[PathBuf]) {
+        let keep_share = |k: &str| net_places.iter().any(|s| arke_core::path::key(s) == k);
+        if self.share_spaces.keys().any(|k| !keep_share(k)) {
+            Arc::make_mut(&mut self.share_spaces).retain(|k, _| keep_share(k));
+        }
+        let missing_shares: Vec<PathBuf> = net_places
+            .iter()
+            .filter(|s| !self.share_spaces.contains_key(&arke_core::path::key(s)))
+            .cloned()
+            .collect();
+        if !missing_shares.is_empty() {
+            self.refresh_network_disk_space_for(missing_shares);
+        }
     }
 
     /// Whether items in `dir` may be read for thumbnails and exe icons: yes on local disks, on

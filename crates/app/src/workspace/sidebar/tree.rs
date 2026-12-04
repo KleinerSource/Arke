@@ -2,7 +2,7 @@
 //! subfolders listed on a background thread, and the tree following the current folder
 //! (#241).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -551,6 +551,7 @@ impl Sidebar {
     pub(super) fn render_network(
         &self,
         places: &[Place],
+        share_spaces: &HashMap<String, (u64, u64)>,
         current: Option<&Path>,
         collapsed: bool,
         out: &mut Vec<AnyElement>,
@@ -609,10 +610,11 @@ impl Sidebar {
             (shares, remotes)
         };
         for (share, label) in shares {
+            let space = drive_space(share_spaces.get(&arke_core::path::key(&share)).copied());
             self.render_tree(
                 &share,
                 label,
-                None,
+                space,
                 Some(Icon::NetDrive),
                 0,
                 None,
@@ -655,15 +657,7 @@ impl Sidebar {
             PlaceKind::Phone => (Icon::Phone, None),
             PlaceKind::Cloud => (Icon::Cloud, None),
         };
-        // Drives get free space on the right and a thin usage bar under the label.
-        let space = space.filter(|&(_, total)| total > 0).map(|(free, total)| {
-            let used = 1. - free as f32 / total as f32;
-            DriveSpace {
-                free: arke_core::format::format_size(free),
-                used: used.clamp(0., 1.),
-                bytes: (free, total),
-            }
-        });
+        let space = drive_space(space);
         let label = crate::place_names::place_label(
             &SettingsStore::global(cx).read(cx).settings.place_names,
             place,
@@ -681,6 +675,18 @@ impl Sidebar {
             cx,
         );
     }
+}
+
+/// Formats `(free, total)` bytes into a sidebar [`DriveSpace`] bar and tooltip payload.
+fn drive_space(space: Option<(u64, u64)>) -> Option<DriveSpace> {
+    space.filter(|&(_, total)| total > 0).map(|(free, total)| {
+        let used = 1. - free as f32 / total as f32;
+        DriveSpace {
+            free: arke_core::format::format_size(free),
+            used: used.clamp(0., 1.),
+            bytes: (free, total),
+        }
+    })
 }
 
 /// Whether `dir` has at least one non-hidden subfolder. Stops at the first one.

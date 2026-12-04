@@ -607,7 +607,7 @@ fn disk_space_updates_after_file_operations(cx: &mut TestAppContext) {
             path: PathBuf::from(r"X:\"),
             kind: PlaceKind::Drive {
                 remote: true,
-                space: None,
+                space: Some((5, 10)),
             },
         },
     ]);
@@ -638,10 +638,44 @@ fn disk_space_updates_after_file_operations(cx: &mut TestAppContext) {
         view.update(cx, |v, _| space(v, r"X:\")),
         Some(PlaceKind::Drive {
             remote: true,
-            space: None
+            space: Some((5, 10)),
         }),
-        "network drives are not queried"
+        "local file operations do not query network drives"
     );
+}
+
+/// File operations on a network drive refresh that network drive's capacity.
+#[gpui::test]
+fn network_disk_space_updates_after_network_file_operation(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"X:\d", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    shell.extra_places.lock().push(Place {
+        label: "Network Drive (X:)".into(),
+        path: PathBuf::from(r"X:\"),
+        kind: PlaceKind::Drive {
+            remote: true,
+            space: Some((10, 100)),
+        },
+    });
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"X:\d");
+    wait_until(cx, &view, "load", |v| {
+        loaded(r"X:\d")(v) && v.places.len() > 1
+    });
+    shell.disk_free.lock().push((PathBuf::from(r"X:\"), (55, 100)));
+    right_click(&view, cx, None);
+    run_command(&view, cx, MenuCommand::NewFolder);
+    wait_until(cx, &view, "network disk space updated", |v| {
+        v.places
+            .iter()
+            .find(|p| p.path == Path::new(r"X:\"))
+            .map(|p| p.kind)
+            == Some(PlaceKind::Drive {
+                remote: true,
+                space: Some((55, 100)),
+            })
+    });
 }
 
 /// Extraction writes to a real disk, so the FakeFs folder here is a real temp folder under %TEMP%.

@@ -168,3 +168,131 @@ fn a_drive_plugged_in_shows_in_the_sidebar(cx: &mut TestAppContext) {
     cx.cx.update(crate::workspace::reload_places_everywhere);
     wait_until(cx, &view, "the drive gone", |v| !has_usb(v));
 }
+
+#[gpui::test]
+fn network_drives_and_shares_show_usage_on_home_and_sidebar(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().extend([
+        Place {
+            label: r"media (\\nas) (Z:)".into(),
+            path: PathBuf::from(r"Z:\"),
+            kind: PlaceKind::Drive {
+                remote: true,
+                space: None,
+            },
+        },
+        Place {
+            label: r"offline (\\nas) (Y:)".into(),
+            path: PathBuf::from(r"Y:\"),
+            kind: PlaceKind::Drive {
+                remote: true,
+                space: None,
+            },
+        },
+    ]);
+    let z_space = (40u64 << 30, 100u64 << 30);
+    let unc_space = (120u64 << 30, 500u64 << 30);
+    shell.disk_free.lock().extend([
+        (PathBuf::from(r"Z:\"), z_space),
+        (PathBuf::from(r"\\nas\docs"), unc_space),
+    ]);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\t");
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1200.)));
+    screen::connect(cx);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.net_places = vec![PathBuf::from(r"\\nas\docs")],
+                cx,
+            );
+        });
+    });
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "network spaces loaded", |v| {
+        loaded(r"C:\t")(v)
+            && v.places.iter().any(|p| {
+                p.path == Path::new(r"Z:\")
+                    && p.kind
+                        == PlaceKind::Drive {
+                            remote: true,
+                            space: Some(z_space),
+                        }
+            })
+            && v.share_space(Path::new(r"\\nas\docs")) == Some(unc_space)
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+
+    let z_text = t!(
+        "home.space",
+        free = arke_core::format::format_size(z_space.0),
+        total = arke_core::format::format_size(z_space.1)
+    )
+    .into_owned();
+    let unc_text = t!(
+        "home.space",
+        free = arke_core::format::format_size(unc_space.0),
+        total = arke_core::format::format_size(unc_space.1)
+    )
+    .into_owned();
+
+    // Path bar root popup shows usage for both the mapped network drive and the UNC share.
+    let lead = cx
+        .debug_bounds("crumb-roots")
+        .expect("crumb-roots is drawn");
+    cx.simulate_click(lead.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    let popup_rows = view.update(cx, |v, _| v.path_popup_rows_for_test()).unwrap();
+    assert!(
+        popup_rows
+            .iter()
+            .any(|(name, detail, _)| name.contains("Z:") && detail.as_deref() == Some(z_text.as_str())),
+        "{popup_rows:?}"
+    );
+    assert!(
+        popup_rows
+            .iter()
+            .any(|(name, detail, _)| name.contains("docs") && detail.as_deref() == Some(unc_text.as_str())),
+        "{popup_rows:?}"
+    );
+    assert!(
+        popup_rows
+            .iter()
+            .any(|(name, detail, _)| name.contains("Y:") && detail.is_none()),
+        "{popup_rows:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // Home shows usage for Z: and \\nas\docs, while offline Y: stays without usage text.
+    open_home(cx, false);
+    cx.run_until_parked();
+    let labels: Vec<String> = screen::Screen::read(cx)
+        .in_order()
+        .into_iter()
+        .filter(|n| n.role() == "Button")
+        .map(|n| n.label().to_owned())
+        .collect();
+    assert!(
+        labels.iter().any(|l| l.contains("Z:") && l.contains(&z_text)),
+        "{labels:?}"
+    );
+    assert!(
+        labels
+            .iter()
+            .any(|l| l.contains(r"\\nas\docs") && l.contains(&unc_text)),
+        "{labels:?}"
+    );
+    assert!(
+        labels
+            .iter()
+            .any(|l| l.contains("Y:") && !l.contains(&z_text) && !l.contains(&unc_text)),
+        "{labels:?}"
+    );
+    assert!(
+        cx.debug_bounds("drive usage bar").is_some(),
+        "sidebar renders usage bars for network drives"
+    );
+}

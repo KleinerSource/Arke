@@ -411,13 +411,19 @@ impl Explorer {
             || self.cloud.detected(path)
     }
 
-    /// Refreshes sidebar disk capacity (after delete or copy, on returning to Arke, after emptying
-    /// the
-    /// recycle bin). Only drives with capacity bars (local fixed and removable); never network
-    /// drives.
-    pub(crate) fn refresh_disk_space(&self) {
-        let roots: Vec<PathBuf> = self
-            .places
+    /// Cached (free, total) bytes for a UNC share in `settings.net_places`.
+    pub(crate) fn share_space(&self, path: &Path) -> Option<(u64, u64)> {
+        self.share_spaces
+            .get(&arke_core::path::key(path))
+            .copied()
+    }
+
+    pub(crate) fn events_sender(&self) -> flume::Sender<AppEvent> {
+        self.events_tx.clone()
+    }
+
+    pub(crate) fn local_disk_roots(&self) -> Vec<PathBuf> {
+        self.places
             .iter()
             .filter(|p| {
                 matches!(
@@ -429,7 +435,31 @@ impl Explorer {
                 )
             })
             .map(|p| p.path.clone())
-            .collect();
+            .collect()
+    }
+
+    pub(crate) fn network_space_roots(&self, net_places: &[PathBuf]) -> Vec<PathBuf> {
+        let mut seen = std::collections::HashSet::new();
+        let mut roots = Vec::new();
+        for path in self
+            .places
+            .iter()
+            .filter(|p| matches!(p.kind, crate::shell::PlaceKind::Drive { remote: true, .. }))
+            .map(|p| &p.path)
+            .chain(net_places.iter())
+        {
+            if seen.insert(arke_core::path::key(path)) {
+                roots.push(path.clone());
+            }
+        }
+        roots
+    }
+
+    /// Refreshes sidebar disk capacity (after delete or copy, on returning to Arke, after emptying
+    /// the recycle bin). Local fixed and removable drives only; network drives use
+    /// [`Self::refresh_network_disk_space`].
+    pub(crate) fn refresh_disk_space(&self) {
+        let roots = self.local_disk_roots();
         if roots.is_empty() {
             return;
         }
@@ -438,6 +468,27 @@ impl Explorer {
         spawn_thread("disk-space", move || {
             let _ = tx.send(AppEvent::DiskSpace(shell.disk_spaces(&roots)));
         });
+    }
+
+    /// Queries (free, total) bytes in the background for the given network drive or UNC share
+    /// roots, without blocking the UI or local disk refreshes.
+    pub(crate) fn refresh_network_disk_space_for(&self, roots: Vec<PathBuf>) {
+        if roots.is_empty() {
+            return;
+        }
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        spawn_thread("net-disk-space", move || {
+            let spaces = shell.network_disk_spaces(&roots);
+            if !spaces.is_empty() {
+                let _ = tx.send(AppEvent::DiskSpace(spaces));
+            }
+        });
+    }
+
+    /// Refreshes capacity for all mapped network drives and saved UNC shares.
+    pub(crate) fn refresh_network_disk_space(&self, net_places: &[PathBuf]) {
+        self.refresh_network_disk_space_for(self.network_space_roots(net_places));
     }
 
     pub(crate) fn reload_places(&self) {

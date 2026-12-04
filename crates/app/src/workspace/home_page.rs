@@ -255,7 +255,9 @@ impl Workspace {
     /// history is the caller's: this only draws the page.
     pub(super) fn show_home(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
         let shell = Arc::clone(&self.services.shell);
-        let places = Arc::clone(&self.active_view().read(cx).places);
+        let active = self.active_view().read(cx);
+        let places = Arc::clone(&active.places);
+        let share_spaces = Arc::clone(&active.share_spaces);
         let shares = SettingsStore::global(cx)
             .read(cx)
             .settings
@@ -264,7 +266,15 @@ impl Workspace {
         let favorites = sidebar_favorites(&places, cx);
         let under = crate::spring::Target::Explorer(self.active_view().downgrade());
         let view = cx.new(|cx| {
-            let mut page = HomePage::new(shell, places, favorites, shares, window, cx);
+            let mut page = HomePage::new(
+                shell,
+                places,
+                favorites,
+                shares,
+                share_spaces,
+                window,
+                cx,
+            );
             page.set_drop_tab(under);
             page
         });
@@ -277,6 +287,7 @@ impl Workspace {
             owner,
             _events: events,
         });
+        self.refresh_disk_space(cx);
         self.focus_active(window, cx);
         cx.notify();
     }
@@ -468,7 +479,9 @@ impl Workspace {
         let Some(page) = self.home_here() else {
             return;
         };
-        let places = Arc::clone(&self.active_view().read(cx).places);
+        let active = self.active_view().read(cx);
+        let places = Arc::clone(&active.places);
+        let share_spaces = Arc::clone(&active.share_spaces);
         let rename = self
             .sidebar
             .read(cx)
@@ -479,7 +492,7 @@ impl Workspace {
         // This runs on every frame Home is shown: the settings are lent, not copied.
         page.view.update(cx, |home, cx| {
             let settings = &SettingsStore::global(cx).read(cx).settings;
-            home.set_locations(places, &settings.net_places);
+            home.set_locations(places, &settings.net_places, share_spaces);
             home.set_favorites(favorites);
             home.set_names(&settings.place_names, rename);
         });

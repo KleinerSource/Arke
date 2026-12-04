@@ -11,7 +11,7 @@ use arke_core::net::FailKind;
 use arke_core::{
     DeltaOutcome, DirModel, Entry, Gen, History, IoEvent, Location, NavKind, Selection, SortSpec,
 };
-use gpui::{Context, ScrollStrategy};
+use gpui::{App, Context, ScrollStrategy};
 
 use super::{
     AppEvent, DeltaMerge, ErrorAction, Explorer, ExplorerEvent, FailedNav, PendingNav, StartClock,
@@ -23,23 +23,78 @@ impl Explorer {
     #[expect(clippy::too_many_lines, reason = "one short arm per background event")]
     pub(super) fn handle_event(&mut self, event: AppEvent, cx: &mut Context<Self>) {
         match event {
-            AppEvent::Places(places) => {
+            AppEvent::Places(mut places) => {
+                // Keep previously known network drive capacities across place reloads to avoid flicker.
+                for place in &mut places {
+                    if let crate::shell::PlaceKind::Drive {
+                        remote: true,
+                        space,
+                    } = &mut place.kind
+                        && space.is_none()
+                    {
+                        let key = arke_core::path::key(&place.path);
+                        if let Some(prev) = self.places.iter().find_map(|p| match p.kind {
+                            crate::shell::PlaceKind::Drive {
+                                remote: true,
+                                space: Some(s),
+                            } if arke_core::path::key(&p.path) == key => Some(s),
+                            _ => None,
+                        }) {
+                            *space = Some(prev);
+                        }
+                    }
+                }
                 // The first places of a window: Quick Access pins from File Explorer (#45).
                 crate::quick_access::refresh(&self.services.shell, places.clone(), cx);
                 self.places = places.into();
                 self.folder_view_on_places(cx);
+                let mut missing = Vec::new();
+                let mut seen = std::collections::HashSet::new();
+                for place in self.places.iter() {
+                    if matches!(
+                        place.kind,
+                        crate::shell::PlaceKind::Drive {
+                            remote: true,
+                            space: None
+                        }
+                    ) && seen.insert(arke_core::path::key(&place.path))
+                    {
+                        missing.push(place.path.clone());
+                    }
+                }
+                for share in &crate::settings::SettingsStore::global(cx)
+                    .read(cx)
+                    .settings
+                    .net_places
+                {
+                    let key = arke_core::path::key(share);
+                    if !self.share_spaces.contains_key(&key) && seen.insert(key) {
+                        missing.push(share.clone());
+                    }
+                }
+                if !missing.is_empty() {
+                    self.refresh_network_disk_space_for(missing);
+                }
                 cx.notify();
             }
             AppEvent::DiskSpace(spaces) => {
+                let keys: Vec<(String, (u64, u64))> = spaces
+                    .iter()
+                    .filter(|(_, (_, total))| *total > 0)
+                    .map(|(root, now)| (arke_core::path::key(root), *now))
+                    .collect();
                 // A drive's new space, where it changed.
                 let news = |place: &Place| match place.kind {
-                    crate::shell::PlaceKind::Drive { space, .. } => spaces
-                        .iter()
-                        .find(|(root, _)| *root == place.path)
-                        .map(|(_, now)| *now)
-                        .filter(|now| space != Some(*now)),
+                    crate::shell::PlaceKind::Drive { space, .. } => {
+                        let key = arke_core::path::key(&place.path);
+                        keys.iter()
+                            .find(|(k, _)| *k == key)
+                            .map(|(_, now)| *now)
+                            .filter(|now| space != Some(*now))
+                    }
                     _ => None,
                 };
+                let mut changed = false;
                 // The list is shared with what drew it last: copied only when a space changed.
                 if self.places.iter().any(|p| news(p).is_some()) {
                     for place in Arc::make_mut(&mut self.places) {
@@ -49,6 +104,34 @@ impl Explorer {
                             *space = Some(now);
                         }
                     }
+                    changed = true;
+                }
+                let is_local_drive = |k: &str| {
+                    self.places.iter().any(|p| {
+                        matches!(p.kind, crate::shell::PlaceKind::Drive { remote: false, .. })
+                            && arke_core::path::key(&p.path) == k
+                    })
+                };
+                let net_places = &crate::settings::SettingsStore::global(cx)
+                    .read(cx)
+                    .settings
+                    .net_places;
+                let share_updates: Vec<(String, (u64, u64))> = keys
+                    .into_iter()
+                    .filter(|(k, now)| {
+                        !is_local_drive(k)
+                            && net_places.iter().any(|s| arke_core::path::key(s) == *k)
+                            && self.share_spaces.get(k) != Some(now)
+                    })
+                    .collect();
+                if !share_updates.is_empty() {
+                    let map = Arc::make_mut(&mut self.share_spaces);
+                    for (k, now) in share_updates {
+                        map.insert(k, now);
+                    }
+                    changed = true;
+                }
+                if changed {
                     cx.notify();
                 }
             }
@@ -198,6 +281,9 @@ impl Explorer {
                 self.hidden_count = hidden_count;
                 self.showing_cached = cached;
                 if complete {
+                    if !cached {
+                        self.refresh_visited_network_space(&path, cx);
+                    }
                     self.refresh_landed(generation, cx);
                     self.last_timing = Some(timing);
                     if self.metrics.first_listing.is_none() {
@@ -249,6 +335,41 @@ impl Explorer {
             }
             // Stale results are dropped.
             _ => {}
+        }
+    }
+
+    /// When a live directory listing succeeds under a network drive or share whose capacity is
+    /// still unknown (e.g. a NAS that woke up or reconnected), fetch its space in the background.
+    fn refresh_visited_network_space(&self, path: &Path, cx: &App) {
+        let mut seen = std::collections::HashSet::new();
+        let mut missing = Vec::new();
+        for place in self.places.iter() {
+            if matches!(
+                place.kind,
+                crate::shell::PlaceKind::Drive {
+                    remote: true,
+                    space: None
+                }
+            ) && path.starts_with(&place.path)
+                && seen.insert(arke_core::path::key(&place.path))
+            {
+                missing.push(place.path.clone());
+            }
+        }
+        for share in &crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .net_places
+        {
+            if path.starts_with(share) {
+                let key = arke_core::path::key(share);
+                if !self.share_spaces.contains_key(&key) && seen.insert(key) {
+                    missing.push(share.clone());
+                }
+            }
+        }
+        if !missing.is_empty() {
+            self.refresh_network_disk_space_for(missing);
         }
     }
 

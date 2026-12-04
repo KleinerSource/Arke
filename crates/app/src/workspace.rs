@@ -452,12 +452,43 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
-    /// Rechecks disk space in every tab's sidebar; each tab has its own place list.
+    /// Rechecks disk space once per window and broadcasts the results to every tab's pane.
     pub(crate) fn refresh_disk_space(&self, cx: &App) {
-        for tab in &self.tabs {
-            for pane in &tab.panes {
-                pane.view.read(cx).refresh_disk_space();
-            }
+        let senders: Vec<flume::Sender<crate::explorer::AppEvent>> = self
+            .tabs
+            .iter()
+            .flat_map(|tab| tab.panes.iter())
+            .map(|pane| pane.view.read(cx).events_sender())
+            .collect();
+        if senders.is_empty() {
+            return;
+        }
+        let active = self.active_view().read(cx);
+        let local_roots = active.local_disk_roots();
+        let net_places = &SettingsStore::global(cx).read(cx).settings.net_places;
+        let net_roots = active.network_space_roots(net_places);
+        if !local_roots.is_empty() {
+            let shell = Arc::clone(&self.services.shell);
+            let senders = senders.clone();
+            crate::explorer::spawn_thread("disk-space", move || {
+                let spaces = shell.disk_spaces(&local_roots);
+                if !spaces.is_empty() {
+                    for tx in &senders {
+                        let _ = tx.send(crate::explorer::AppEvent::DiskSpace(spaces.clone()));
+                    }
+                }
+            });
+        }
+        if !net_roots.is_empty() {
+            let shell = Arc::clone(&self.services.shell);
+            crate::explorer::spawn_thread("net-disk-space", move || {
+                let spaces = shell.network_disk_spaces(&net_roots);
+                if !spaces.is_empty() {
+                    for tx in &senders {
+                        let _ = tx.send(crate::explorer::AppEvent::DiskSpace(spaces.clone()));
+                    }
+                }
+            });
         }
     }
 
@@ -729,11 +760,15 @@ impl Workspace {
             .tabs
             .get(self.active)
             .and_then(|tab| tab.panes.get(tab.active_pane))
-            .map(|pane| Arc::clone(&pane.view.read(cx).places));
+            .map(|pane| {
+                let view = pane.view.read(cx);
+                (Arc::clone(&view.places), Arc::clone(&view.share_spaces))
+            });
         let view = cx.new(|cx| {
             let mut explorer = Explorer::new(services, path, bench, started_at, window, cx);
-            if let Some(known) = known {
-                explorer.places = known;
+            if let Some((places, share_spaces)) = known {
+                explorer.places = places;
+                explorer.share_spaces = share_spaces;
             }
             explorer
         });

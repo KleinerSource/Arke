@@ -778,6 +778,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "COM server idle timer; never drawn",
     ),
     (
+        "platform/windows.rs NETWORK_SPACE_INFLIGHT",
+        "in-flight network drive space queries; never drawn",
+    ),
+    (
         "platform/windows/folder_com.rs QUEUE",
         "COM server worker's queue; never drawn",
     ),

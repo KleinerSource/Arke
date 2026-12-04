@@ -188,6 +188,32 @@ fn remote_shell_passes_local_calls_through_and_keeps_servers_out() {
     assert_eq!(shell.drive_key(server), "sftp://u@h");
 }
 
+#[test]
+fn remote_shell_network_disk_spaces_keeps_servers_out() {
+    let inner = Arc::new(FakeShell::default());
+    let share = PathBuf::from(r"\\nas\media");
+    let mapped = PathBuf::from(r"Z:\");
+    let sftp = PathBuf::from("sftp://u@h/media");
+    let dav = PathBuf::from("https://u@h/dav");
+    inner.disk_free.lock().extend([
+        (share.clone(), (10, 100)),
+        (mapped.clone(), (20, 100)),
+        (sftp.clone(), (30, 100)),
+        (dav.clone(), (40, 100)),
+    ]);
+    let shell = crate::remote_shell::RemoteShell::new(
+        Arc::clone(&inner) as Arc<dyn crate::shell::Shell>,
+        crate::remote_shell::test_remotes(),
+    );
+    let spaces = shell.network_disk_spaces(&[share.clone(), mapped.clone(), sftp, dav]);
+    assert_eq!(spaces, vec![(share, (10, 100)), (mapped, (20, 100))]);
+    assert!(
+        shell
+            .network_disk_spaces(&[PathBuf::from("sftp://u@h/media")])
+            .is_empty()
+    );
+}
+
 /// `\\server` lists its disk shares (no `$` shares while hidden items are off); Up from a share
 /// goes back to the server with the share selected.
 #[gpui::test]

@@ -534,8 +534,20 @@ impl Explorer {
         for share in shares {
             let name = crate::place_names::shown_name(&self.display.place_names, &share)
                 .unwrap_or_else(|| crate::place_names::share_label(&share));
+            let detail = self
+                .share_space(&share)
+                .filter(|&(_, total)| total > 0)
+                .map(|(free, total)| {
+                    t!(
+                        "home.space",
+                        free = arke_core::format::format_size(free),
+                        total = arke_core::format::format_size(total)
+                    )
+                    .into_owned()
+                });
             items.push(PopupItem {
                 icon: Some(Icon::NetDrive),
+                detail,
                 group: std::mem::take(&mut group),
                 ..PopupItem::folder(name, share)
             });

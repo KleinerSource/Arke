@@ -444,6 +444,8 @@ pub(crate) struct HomePage {
     favorite_images: HashMap<PathBuf, Arc<gpui::RenderImage>>,
     /// Recently opened shares (`\\server\share`)
     shares: Vec<PathBuf>,
+    /// Cached (free, total) bytes for UNC shares in `shares`.
+    share_spaces: Arc<HashMap<String, (u64, u64)>>,
     /// Names given to mapped drives and network places (settings).
     names: crate::place_names::Names,
     /// The place being renamed here and its box.
@@ -606,6 +608,7 @@ impl HomePage {
         places: Arc<[Place]>,
         favorites: Vec<Favorite>,
         shares: Vec<PathBuf>,
+        share_spaces: Arc<HashMap<String, (u64, u64)>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -620,6 +623,7 @@ impl HomePage {
             favorites,
             favorite_images: HashMap::new(),
             shares,
+            share_spaces,
             names: crate::place_names::Names::new(),
             rename: None,
             selected_recent: None,
@@ -719,11 +723,17 @@ impl HomePage {
     /// Drives or network locations changed (plugged, connected): swap in the new list.
     /// The workspace passes them on every frame Home is shown: the places are shared, and the
     /// shares copied only when they changed.
-    pub(crate) fn set_locations(&mut self, places: Arc<[Place]>, shares: &[PathBuf]) {
+    pub(crate) fn set_locations(
+        &mut self,
+        places: Arc<[Place]>,
+        shares: &[PathBuf],
+        share_spaces: Arc<HashMap<String, (u64, u64)>>,
+    ) {
         self.places = places;
         if self.shares != shares {
             self.shares = shares.to_vec();
         }
+        self.share_spaces = share_spaces;
     }
 
     /// The sidebar's favorites changed (reordered, renamed, added, removed).
@@ -1243,6 +1253,7 @@ impl HomePage {
             HomeEvent::OpenFolder(path) => Some(path.clone()),
             _ => None,
         };
+        let space = space.filter(|&(_, total)| total > 0);
         let detail = space
             .map(|(free, total)| {
                 t!(
@@ -1708,28 +1719,42 @@ impl Render for HomePage {
             drives.push(card.into_any_element());
         }
         // Network: mapped drives and recently opened shares
-        let mut net: Vec<(String, PathBuf)> = self
+        let mut net: Vec<(String, PathBuf, Option<(u64, u64)>)> = self
             .places
             .iter()
             .filter(|p| !network_hidden && matches!(p.kind, PlaceKind::Drive { remote: true, .. }))
             .map(|p| {
+                let space = match p.kind {
+                    PlaceKind::Drive { space, .. } => space.or_else(|| {
+                        self.share_spaces
+                            .get(&arke_core::path::key(&p.path))
+                            .copied()
+                    }),
+                    _ => None,
+                };
                 (
                     crate::place_names::place_label(&self.names, p),
                     p.path.clone(),
+                    space,
                 )
             })
             .collect();
         for share in self.shares.iter().filter(|_| !network_hidden) {
-            if !net.iter().any(|(_, p)| p == share) {
+            let share_key = arke_core::path::key(share);
+            if !net
+                .iter()
+                .any(|(_, p, _)| arke_core::path::key(p) == share_key)
+            {
                 let label = crate::place_names::shown_name(&self.names, share)
                     .unwrap_or_else(|| share.display().to_string());
-                net.push((label, share.clone()));
+                let space = self.share_spaces.get(&share_key).copied();
+                net.push((label, share.clone(), space));
             }
         }
         let net: Vec<AnyElement> = net
             .into_iter()
             .enumerate()
-            .map(|(ix, (label, path))| {
+            .map(|(ix, (label, path, space))| {
                 // The path under the name, unless the name already is the path, or it is a
                 // mapped drive's `Z:\`, whose letter the name already ends with.
                 let detail = (label != path.display().to_string()
@@ -1742,7 +1767,7 @@ impl Render for HomePage {
                     Icon::NetDrive,
                     self.card_name(&path, label),
                     detail,
-                    None,
+                    space,
                     HomeEvent::OpenFolder(path.clone()),
                     cx,
                 );

@@ -129,7 +129,10 @@ impl Sidebar {
             self.reveal_row(row);
         }
         let current = self.here(cx);
-        let places = Arc::clone(&view.read(cx).places);
+        let (places, share_spaces) = {
+            let active = view.read(cx);
+            (Arc::clone(&active.places), Arc::clone(&active.share_spaces))
+        };
         let (this_pc_collapsed, this_pc_hidden, network_collapsed, network_hidden) = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
             (
@@ -199,6 +202,7 @@ impl Sidebar {
         if !network_hidden {
             self.render_network(
                 &places,
+                &share_spaces,
                 current.as_deref(),
                 network_collapsed,
                 &mut items,

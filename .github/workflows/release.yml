@@ -145,15 +145,35 @@ jobs:
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/*.exe
-      # Signs every file Arke downloads (update_sig.rs checks them): only this job sees the key.
+      # Signs every file Arke downloads (update_sig.rs checks them) when the signing key is present;
+      # forks without MINISIGN_SECRET_KEY fall back to publishing directly with gh.
       - name: publish
         shell: bash
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
           CHANNEL: ${{ needs.test.outputs.channel }}
           NUMBER: ${{ needs.test.outputs.number }}
+          TAG_NAME: ${{ github.ref_name }}
         run: |
           args=("$CHANNEL")
           if [ -n "$NUMBER" ]; then args+=(--number "$NUMBER"); fi
-          xtask-bin/xtask.exe publish "${args[@]}" --prebuilt
+          if [ -n "$MINISIGN_SECRET_KEY" ]; then
+            xtask-bin/xtask.exe publish "${args[@]}" --prebuilt
+          else
+            version="$(xtask-bin/xtask.exe release-version "${args[@]}")"
+            gh_args=("$TAG_NAME" --title "Arke $version")
+            if [ "$CHANNEL" != "stable" ]; then
+              gh_args+=(--prerelease)
+            fi
+            notes="dist/arke-${version}.md"
+            if [ -f "$notes" ]; then
+              gh_args+=(--notes-file "$notes")
+            else
+              gh_args+=(--generate-notes)
+            fi
+            shopt -s nullglob
+            assets=(dist/*.exe dist/*.sha256 dist/THIRD_PARTY_LICENSES.md)
+            gh release create "${gh_args[@]}" "${assets[@]}"
+          fi

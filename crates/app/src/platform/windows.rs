@@ -577,6 +577,42 @@ fn optical_space(root: &[u16]) -> Option<(u64, u64)> {
     rx.recv_timeout(OPTICAL_SPACE_WAIT).ok().flatten()
 }
 
+/// Normalizes a drive root or UNC share path for `GetDiskFreeSpaceExW`, which requires a trailing
+/// backslash on UNC names (`\\server\share\`) and bare drive letters (`E:\`).
+fn space_query_path(path: &Path) -> std::ffi::OsString {
+    use std::os::windows::ffi::OsStrExt as _;
+    let mut os = path.as_os_str().to_os_string();
+    if let Some(last) = os.encode_wide().last()
+        && last != u16::from(b'\\')
+        && last != u16::from(b'/')
+    {
+        os.push("\\");
+    }
+    os
+}
+
+fn space_query_root(path: &Path) -> Vec<u16> {
+    wide(space_query_path(path))
+}
+
+/// How long a network drive space refresh waits for slow or offline servers before returning the
+/// answers that have arrived.
+const NETWORK_SPACE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Roots whose network space query thread is currently running, so repeated refreshes cannot pile
+/// up duplicate threads against a hung server.
+static NETWORK_SPACE_INFLIGHT: std::sync::LazyLock<
+    parking_lot::Mutex<std::collections::HashSet<String>>,
+> = std::sync::LazyLock::new(Default::default);
+
+struct NetworkSpaceInFlight(String);
+
+impl Drop for NetworkSpaceInFlight {
+    fn drop(&mut self) {
+        NETWORK_SPACE_INFLIGHT.lock().remove(&self.0);
+    }
+}
+
 /// How a drive's free space is read for its card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SpaceRead {
@@ -1625,8 +1661,57 @@ impl Shell for WinShell {
         roots
             .iter()
             // Removed media doesn't raise the "insert a disk" prompt.
-            .filter_map(|root| media_space(&wide(root.as_os_str())).map(|s| (root.clone(), s)))
+            .filter_map(|root| media_space(&space_query_root(root)).map(|s| (root.clone(), s)))
             .collect()
+    }
+
+    fn network_disk_spaces(&self, roots: &[PathBuf]) -> Vec<(PathBuf, (u64, u64))> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        if roots.is_empty() {
+            return Vec::new();
+        }
+        let mut seen = std::collections::HashSet::new();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut spawned = 0usize;
+        for root in roots {
+            if root.as_os_str().is_empty() {
+                continue;
+            }
+            let key = arke_core::path::key(root);
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            let acquired = NETWORK_SPACE_INFLIGHT.lock().insert(key.clone());
+            if !acquired {
+                continue;
+            }
+            let guard = NetworkSpaceInFlight(key);
+            let root = root.clone();
+            let tx = tx.clone();
+            spawned += 1;
+            crate::platform::spawn_thread("net-space", move || {
+                let _guard = guard;
+                let root_w = space_query_root(&root);
+                let _ = tx.send((root, media_space(&root_w)));
+            });
+        }
+        drop(tx);
+        if spawned == 0 {
+            return Vec::new();
+        }
+        let mut results = Vec::with_capacity(spawned);
+        let deadline = std::time::Instant::now() + NETWORK_SPACE_WAIT;
+        for _ in 0..spawned {
+            let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                break;
+            };
+            match rx.recv_timeout(remaining) {
+                Ok((root, Some(space))) => results.push((root, space)),
+                Ok((_, None)) => {}
+                Err(_) => break,
+            }
+        }
+        results
     }
 
     fn shortcut_target(&self, path: &Path) -> Option<(PathBuf, bool)> {
@@ -2372,6 +2457,40 @@ mod tests {
         let started = std::time::Instant::now();
         assert_eq!(optical_space(&wide(r"Q:\")), None);
         assert!(started.elapsed() < OPTICAL_SPACE_WAIT + Duration::from_millis(500));
+    }
+
+    #[test]
+    fn space_query_path_adds_trailing_backslash_for_unc_and_drive_roots() {
+        assert_eq!(
+            space_query_path(Path::new(r"\\nas\share")),
+            std::ffi::OsStr::new(r"\\nas\share\")
+        );
+        assert_eq!(
+            space_query_path(Path::new(r"\\nas\share\")),
+            std::ffi::OsStr::new(r"\\nas\share\")
+        );
+        assert_eq!(
+            space_query_path(Path::new("E:")),
+            std::ffi::OsStr::new(r"E:\")
+        );
+        assert_eq!(
+            space_query_path(Path::new(r"E:\")),
+            std::ffi::OsStr::new(r"E:\")
+        );
+        assert_eq!(space_query_path(Path::new("")), std::ffi::OsStr::new(""));
+    }
+
+    #[test]
+    fn network_disk_spaces_handles_empty_and_missing_roots_without_hanging() {
+        let shell = WinShell;
+        assert!(shell.network_disk_spaces(&[]).is_empty());
+        let started = std::time::Instant::now();
+        assert!(
+            shell
+                .network_disk_spaces(&[PathBuf::from(r"Q:\"), PathBuf::from(r"q:\")])
+                .is_empty()
+        );
+        assert!(started.elapsed() < NETWORK_SPACE_WAIT + Duration::from_millis(500));
     }
 
     #[test]

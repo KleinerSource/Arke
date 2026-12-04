@@ -71,6 +71,54 @@ pub(crate) fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// Whether a file operation or its active folder involves a mapped network drive or UNC share.
+fn drive_prefix(path: &Path) -> Option<u8> {
+    match path.components().next()? {
+        Component::Prefix(p) => match p.kind() {
+            std::path::Prefix::Disk(l) | std::path::Prefix::VerbatimDisk(l) => {
+                Some(l.to_ascii_uppercase())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn path_is_network(path: &Path, places: &[crate::shell::Place]) -> bool {
+    if arke_core::net::server_of(path).is_some() && arke_core::net::share_root(path).is_some() {
+        return true;
+    }
+    places.iter().any(|p| {
+        matches!(p.kind, crate::shell::PlaceKind::Drive { remote: true, .. })
+            && (path.starts_with(&p.path)
+                || drive_prefix(path).is_some_and(|l| drive_prefix(&p.path) == Some(l)))
+    })
+}
+
+fn op_touches_network(
+    current: Option<&Path>,
+    op: Option<&FileOp>,
+    places: &[crate::shell::Place],
+) -> bool {
+    if current.is_some_and(|p| path_is_network(p, places)) {
+        return true;
+    }
+    let Some(op) = op else {
+        return false;
+    };
+    match op {
+        FileOp::Copy { sources, dest } | FileOp::Move { sources, dest } => {
+            path_is_network(dest, places) || sources.iter().any(|s| path_is_network(s, places))
+        }
+        FileOp::Delete { paths, .. } => paths.iter().any(|p| path_is_network(p, places)),
+        FileOp::Rename { path, .. } => path_is_network(path, places),
+        FileOp::RenameMany { items } => items.iter().any(|(p, _)| path_is_network(p, places)),
+        FileOp::NewFolder { parent, .. } | FileOp::NewFile { parent, .. } => {
+            path_is_network(parent, places)
+        }
+    }
+}
+
 /// Undo history for file operations, global across windows and tabs like Explorer. Holds up to
 /// `UNDO_MAX`.
 #[derive(Default)]
@@ -2633,6 +2681,14 @@ impl Explorer {
         }
         // Delete, copy and move change free space, so refresh the sidebar capacity bars.
         self.refresh_disk_space();
+        if op_touches_network(self.current_path(), follow.op.as_deref(), &self.places) {
+            let net_places = crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .net_places
+                .clone();
+            self.refresh_network_disk_space(&net_places);
+        }
         // Shelf items may have been moved or deleted.
         self.recheck_shelf(cx);
         if let Some(id) = follow.job {
