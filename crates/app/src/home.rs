@@ -1718,8 +1718,13 @@ impl Render for HomePage {
             );
             drives.push(card.into_any_element());
         }
+        struct NetCard {
+            label: String,
+            path: PathBuf,
+            space: Option<(u64, u64)>,
+        }
         // Network: mapped drives and recently opened shares
-        let mut net: Vec<(String, PathBuf, Option<(u64, u64)>)> = self
+        let mut net: Vec<NetCard> = self
             .places
             .iter()
             .filter(|p| !network_hidden && matches!(p.kind, PlaceKind::Drive { remote: true, .. }))
@@ -1732,29 +1737,28 @@ impl Render for HomePage {
                     }),
                     _ => None,
                 };
-                (
-                    crate::place_names::place_label(&self.names, p),
-                    p.path.clone(),
+                NetCard {
+                    label: crate::place_names::place_label(&self.names, p),
+                    path: p.path.clone(),
                     space,
-                )
+                }
             })
             .collect();
         for share in self.shares.iter().filter(|_| !network_hidden) {
             let share_key = arke_core::path::key(share);
-            if !net
-                .iter()
-                .any(|(_, p, _)| arke_core::path::key(p) == share_key)
-            {
-                let label = crate::place_names::shown_name(&self.names, share)
-                    .unwrap_or_else(|| share.display().to_string());
-                let space = self.share_spaces.get(&share_key).copied();
-                net.push((label, share.clone(), space));
+            if !net.iter().any(|c| arke_core::path::key(&c.path) == share_key) {
+                net.push(NetCard {
+                    label: crate::place_names::shown_name(&self.names, share)
+                        .unwrap_or_else(|| share.display().to_string()),
+                    path: share.clone(),
+                    space: self.share_spaces.get(&share_key).copied(),
+                });
             }
         }
         let net: Vec<AnyElement> = net
             .into_iter()
             .enumerate()
-            .map(|(ix, (label, path, space))| {
+            .map(|(ix, NetCard { label, path, space })| {
                 // The path under the name, unless the name already is the path, or it is a
                 // mapped drive's `Z:\`, whose letter the name already ends with.
                 let detail = (label != path.display().to_string()
