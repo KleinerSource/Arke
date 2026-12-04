@@ -266,15 +266,8 @@ impl Workspace {
         let favorites = sidebar_favorites(&places, cx);
         let under = crate::spring::Target::Explorer(self.active_view().downgrade());
         let view = cx.new(|cx| {
-            let mut page = HomePage::new(
-                shell,
-                places,
-                favorites,
-                shares,
-                share_spaces,
-                window,
-                cx,
-            );
+            let mut page =
+                HomePage::new(shell, places, favorites, shares, share_spaces, window, cx);
             page.set_drop_tab(under);
             page
         });

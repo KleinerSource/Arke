@@ -663,7 +663,10 @@ fn network_disk_space_updates_after_network_file_operation(cx: &mut TestAppConte
     wait_until(cx, &view, "load", |v| {
         loaded(r"X:\d")(v) && v.places.len() > 1
     });
-    shell.disk_free.lock().push((PathBuf::from(r"X:\"), (55, 100)));
+    shell
+        .disk_free
+        .lock()
+        .push((PathBuf::from(r"X:\"), (55, 100)));
     right_click(&view, cx, None);
     run_command(&view, cx, MenuCommand::NewFolder);
     wait_until(cx, &view, "network disk space updated", |v| {

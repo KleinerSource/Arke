@@ -203,10 +203,7 @@ fn network_drives_and_shares_show_usage_on_home_and_sidebar(cx: &mut TestAppCont
     screen::connect(cx);
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(
-                |st| st.net_places = vec![PathBuf::from(r"\\nas\docs")],
-                cx,
-            );
+            s.update(|st| st.net_places = vec![PathBuf::from(r"\\nas\docs")], cx);
         });
     });
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
@@ -244,17 +241,21 @@ fn network_drives_and_shares_show_usage_on_home_and_sidebar(cx: &mut TestAppCont
         .expect("crumb-roots is drawn");
     cx.simulate_click(lead.center(), gpui::Modifiers::none());
     cx.run_until_parked();
-    let popup_rows = view.update(cx, |v, _| v.path_popup_rows_for_test()).unwrap();
+    let popup_rows = view
+        .update(cx, |v, _| v.path_popup_rows_for_test())
+        .unwrap();
     assert!(
         popup_rows
             .iter()
-            .any(|(name, detail, _)| name.contains("Z:") && detail.as_deref() == Some(z_text.as_str())),
+            .any(|(name, detail, _)| name.contains("Z:")
+                && detail.as_deref() == Some(z_text.as_str())),
         "{popup_rows:?}"
     );
     assert!(
         popup_rows
             .iter()
-            .any(|(name, detail, _)| name.contains("docs") && detail.as_deref() == Some(unc_text.as_str())),
+            .any(|(name, detail, _)| name.contains("docs")
+                && detail.as_deref() == Some(unc_text.as_str())),
         "{popup_rows:?}"
     );
     assert!(
@@ -276,7 +277,9 @@ fn network_drives_and_shares_show_usage_on_home_and_sidebar(cx: &mut TestAppCont
         .map(|n| n.label().to_owned())
         .collect();
     assert!(
-        labels.iter().any(|l| l.contains("Z:") && l.contains(&z_text)),
+        labels
+            .iter()
+            .any(|l| l.contains("Z:") && l.contains(&z_text)),
         "{labels:?}"
     );
     assert!(

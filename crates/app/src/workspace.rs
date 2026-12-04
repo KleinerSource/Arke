@@ -465,8 +465,10 @@ impl Workspace {
         }
         let active = self.active_view().read(cx);
         let local_roots = active.local_disk_roots();
-        let net_places = &SettingsStore::global(cx).read(cx).settings.net_places;
-        let net_roots = active.network_space_roots(net_places);
+        let net_roots = SettingsStore::try_global(cx).map_or_else(
+            || active.network_space_roots(&[]),
+            |store| active.network_space_roots(&store.read(cx).settings.net_places),
+        );
         if !local_roots.is_empty() {
             let shell = Arc::clone(&self.services.shell);
             let senders = senders.clone();

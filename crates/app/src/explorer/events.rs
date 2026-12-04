@@ -356,15 +356,13 @@ impl Explorer {
                 missing.push(place.path.clone());
             }
         }
-        for share in &crate::settings::SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .net_places
-        {
-            if path.starts_with(share) {
-                let key = arke_core::path::key(share);
-                if !self.share_spaces.contains_key(&key) && seen.insert(key) {
-                    missing.push(share.clone());
+        if let Some(store) = crate::settings::SettingsStore::try_global(cx) {
+            for share in &store.read(cx).settings.net_places {
+                if path.starts_with(share) {
+                    let key = arke_core::path::key(share);
+                    if !self.share_spaces.contains_key(&key) && seen.insert(key) {
+                        missing.push(share.clone());
+                    }
                 }
             }
         }

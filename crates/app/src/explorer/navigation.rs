@@ -413,9 +413,7 @@ impl Explorer {
 
     /// Cached (free, total) bytes for a UNC share in `settings.net_places`.
     pub(crate) fn share_space(&self, path: &Path) -> Option<(u64, u64)> {
-        self.share_spaces
-            .get(&arke_core::path::key(path))
-            .copied()
+        self.share_spaces.get(&arke_core::path::key(path)).copied()
     }
 
     pub(crate) fn events_sender(&self) -> flume::Sender<AppEvent> {
