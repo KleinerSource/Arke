@@ -1607,6 +1607,13 @@ impl HomePage {
     }
 }
 
+/// A network drive or share card prepared for Home's Network section.
+struct NetCard {
+    label: String,
+    path: PathBuf,
+    space: Option<(u64, u64)>,
+}
+
 impl Render for HomePage {
     #[expect(
         clippy::too_many_lines,
@@ -1717,11 +1724,6 @@ impl Render for HomePage {
                 cx,
             );
             drives.push(card.into_any_element());
-        }
-        struct NetCard {
-            label: String,
-            path: PathBuf,
-            space: Option<(u64, u64)>,
         }
         // Network: mapped drives and recently opened shares
         let mut net: Vec<NetCard> = self
