@@ -8,9 +8,12 @@ use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use windows::Win32::UI::Shell::{FOF_ALLOWUNDO, FOF_NO_UI, IFileOperationProgressSink};
+use windows::Win32::UI::Shell::PropertiesSystem::{PDOPS_CANCELLED, PDOPS_RUNNING};
+use windows::Win32::UI::Shell::{
+    FOF_ALLOWUNDO, FOF_NO_UI, IFileOperationProgressSink, IOperationsProgressDialog,
+};
 
-use super::recorder::Recorder;
+use super::recorder::{ProgressDialog, Recorder};
 use crate::types::{FileOp, Landing, OpOutcome, Placed, PutBack, Undo};
 use crate::windows::purge;
 
@@ -926,6 +929,7 @@ fn conflicting_items_count_only_once_settled() {
         failed: std::cell::RefCell::new(Vec::new()),
         top: None,
         guard: None,
+        cancelled: std::cell::Cell::new(false),
     };
     let done = || progress.done.load(Ordering::Relaxed);
     // Three items wait for the user's choice: nothing is done yet.
@@ -945,6 +949,7 @@ fn conflicting_items_count_only_once_settled() {
         failed: std::cell::RefCell::new(Vec::new()),
         top: None,
         guard: None,
+        cancelled: std::cell::Cell::new(false),
     };
     for _ in 0..3 {
         all.tick_for(S_OK);
@@ -974,6 +979,7 @@ fn the_sink_stops_before_overwriting_and_on_cancel() {
             failed: std::cell::RefCell::new(Vec::new()),
             top: None,
             guard: Some(Guard::new(replaced)),
+            cancelled: std::cell::Cell::new(false),
         }
         .into()
     };
@@ -1027,6 +1033,17 @@ fn the_sink_stops_before_overwriting_and_on_cancel() {
     // SAFETY: valid interfaces; no new name.
     let chosen = unsafe { replacing.PreCopyItem(0, &a_item, &dest_item, PCWSTR::null()) };
     assert_eq!(code(chosen), Ok(()), "the user chose to replace it");
+    let dialog: IOperationsProgressDialog = ProgressDialog {
+        progress: Arc::clone(&progress),
+    }
+    .into();
+    // SAFETY: valid COM object created above.
+    assert_eq!(unsafe { dialog.GetOperationStatus() }.unwrap(), PDOPS_RUNNING);
+    let (mut elapsed, mut remaining) = (99u64, 99u64);
+    // SAFETY: valid COM object and writable out pointers.
+    unsafe { dialog.GetMilliseconds(&raw mut elapsed, &raw mut remaining) }.unwrap();
+    assert_eq!((elapsed, remaining), (0, 0));
+
     progress.cancel.store(true, Ordering::Relaxed);
     // SAFETY: valid interfaces; no new name.
     let stopped = unsafe { replacing.PreCopyItem(0, &b_item, &dest_item, PCWSTR::null()) };
@@ -1035,6 +1052,83 @@ fn the_sink_stops_before_overwriting_and_on_cancel() {
         Err(ERROR_CANCELLED.to_hresult()),
         "cancelled"
     );
+    // SAFETY: valid interface.
+    assert_eq!(
+        code(unsafe { replacing.UpdateProgress(100, 50) }),
+        Err(ERROR_CANCELLED.to_hresult()),
+        "cancelled mid-operation"
+    );
+    // SAFETY: valid COM object created above.
+    assert_eq!(
+        unsafe { dialog.GetOperationStatus() }.unwrap(),
+        PDOPS_CANCELLED
+    );
+}
+
+/// Cancelling before or during an `IFileOperation` copy stops the copy without leaving a partial
+/// file behind, even when Windows' own progress UI is suppressed (`HIDE_PROGRESS`).
+#[test]
+fn cancelling_stops_copy_and_removes_partial_target() {
+    let _com = Com::init().unwrap();
+    let sb = Sandbox::new("cancel-copy");
+    let src = sb.0.join(r"src\big.bin");
+    fs::create_dir_all(src.parent().unwrap()).unwrap();
+    let file = fs::File::create(&src).unwrap();
+    file.set_len(128 * 1024 * 1024).unwrap();
+    drop(file);
+    let dest = sb.0.join("dest");
+    fs::create_dir_all(&dest).unwrap();
+
+    let pre_cancelled = Arc::new(crate::types::OpProgress::default());
+    pre_cancelled.cancel.store(true, Ordering::Relaxed);
+    let op = FileOp::Copy {
+        sources: vec![src],
+        dest: dest.clone(),
+    };
+    HIDE_PROGRESS.set(true);
+    let (res, _) =
+        super::engine::perform_recorded(&op, None, false, Some(pre_cancelled), None, false);
+    HIDE_PROGRESS.set(false);
+    assert!(
+        matches!(res, Ok(OpOutcome::Cancelled)),
+        "pre-cancelled: {res:?}"
+    );
+    assert!(!dest.join("big.bin").exists());
+
+    let progress = Arc::new(crate::types::OpProgress::default());
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let triggered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (w_progress, w_done, w_triggered) = (
+        Arc::clone(&progress),
+        Arc::clone(&done),
+        Arc::clone(&triggered),
+    );
+    let watcher = std::thread::spawn(move || {
+        while !w_done.load(Ordering::Relaxed) {
+            if w_progress.work_done.load(Ordering::Relaxed) > 0 {
+                w_progress.cancel.store(true, Ordering::Relaxed);
+                w_triggered.store(true, Ordering::Relaxed);
+                return;
+            }
+            std::thread::yield_now();
+        }
+    });
+    HIDE_PROGRESS.set(true);
+    let (res, _) = super::engine::perform_recorded(
+        &op,
+        None,
+        false,
+        Some(Arc::clone(&progress)),
+        None,
+        false,
+    );
+    HIDE_PROGRESS.set(false);
+    done.store(true, Ordering::Relaxed);
+    watcher.join().unwrap();
+    if triggered.load(Ordering::Relaxed) {
+        assert!(matches!(res, Ok(OpOutcome::Cancelled)), "mid-file: {res:?}");
+        assert!(!dest.join("big.bin").exists());
+    }
 }
 
 fn failures_of(result: &Result<OpOutcome, PlatformError>) -> Vec<(String, FailReason)> {

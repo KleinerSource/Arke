@@ -20,7 +20,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::PCWSTR;
 
-use super::recorder::{Done, Recorder};
+use super::recorder::{Done, Recorder, attach_cancel};
 use super::{
     COPYENGINE_E_USER_CANCELLED, Com, Guard, HIDE_PROGRESS, TopItems, explain, failures, message,
     shell_item,
@@ -57,6 +57,13 @@ fn undo_from(done: Vec<Done>) -> Option<Undo> {
         })
         .collect();
     (!items.is_empty()).then_some(Undo::PutBack(items))
+}
+
+/// What the copy engine reports progress and checks cancellation against.
+#[derive(Clone, Copy)]
+pub(super) struct Tracking<'a> {
+    pub(super) sink: &'a IFileOperationProgressSink,
+    pub(super) progress: Option<&'a std::sync::Arc<crate::types::OpProgress>>,
 }
 
 /// What the copy engine's part of an operation leaves to undo.
@@ -156,6 +163,7 @@ pub(super) fn perform_recorded(
         failed: std::cell::RefCell::new(Vec::new()),
         top,
         guard,
+        cancelled: std::cell::Cell::new(false),
     }
     .into();
     let mut failed = Vec::new();
@@ -167,12 +175,16 @@ pub(super) fn perform_recorded(
     } else {
         direct_part(op, cancel.as_deref(), &mut direct, &mut failed)
     };
+    let tracking = Tracking {
+        sink: &recorder,
+        progress: cancel.as_ref(),
+    };
     let result = match engine_part {
         Some(part) => run(
             &part,
             owner,
             silent,
-            Some(&recorder),
+            Some(tracking),
             &mut failed,
             &mut unrecorded,
             settled,
@@ -186,6 +198,10 @@ pub(super) fn perform_recorded(
     done.extend(sink.done.take());
     failed.extend(failures(sink.failed.take()));
     long_names_back(&shorts, &mut done);
+    let result = match result {
+        Ok(OpOutcome::Done) if sink.cancelled.get() => Ok(OpOutcome::Cancelled),
+        other => other,
+    };
     if let Some(paths) = recycled {
         let cancelled = cancel.is_some_and(|p| p.cancel.load(std::sync::atomic::Ordering::Relaxed));
         if matches!(result, Ok(OpOutcome::Cancelled)) && !cancelled {
@@ -452,12 +468,17 @@ pub(super) fn run(
     op: &FileOp,
     owner: Option<WindowRef>,
     silent: bool,
-    sink: Option<&IFileOperationProgressSink>,
+    tracking: Option<Tracking<'_>>,
     skipped: &mut Vec<ItemFailure>,
     unrecorded: &mut bool,
     settled: Option<&SettledOp>,
     elevate: bool,
 ) -> Result<OpOutcome, PlatformError> {
+    let sink = tracking.map(|t| t.sink);
+    let progress = tracking.and_then(|t| t.progress);
+    let cancelled = || {
+        progress.is_some_and(|p| p.cancel.load(std::sync::atomic::Ordering::Relaxed))
+    };
     let _com = Com::init()?;
     let fo: IFileOperation = if elevate {
         // SAFETY: COM is initialized on this thread.
@@ -489,6 +510,9 @@ pub(super) fn run(
             }
             let mut folder: Option<(&Path, IShellItem)> = None;
             for placed in &settled.items {
+                if cancelled() {
+                    return Ok(OpOutcome::Cancelled);
+                }
                 let item = shell_item(&placed.source)?;
                 // Most items go into the same folder as the one before.
                 let known = folder
@@ -535,6 +559,9 @@ pub(super) fn run(
             }
             let mut queued = 0usize;
             for path in paths {
+                if cancelled() {
+                    return Ok(OpOutcome::Cancelled);
+                }
                 let w = wide(path.as_os_str());
                 // SAFETY: w is a NUL-terminated wide string that outlives the call.
                 let item = unsafe {
@@ -609,7 +636,7 @@ pub(super) fn run(
             .ok()
     });
     // SAFETY: COM is initialized on this thread and fo was created on it.
-    let result = unsafe { finish(&fo, flags, owner, silent, elevate) };
+    let result = unsafe { finish(&fo, flags, owner, silent, elevate, progress) };
     if let Some(cookie) = cookie {
         // The operation is over and fo is released right after, sink and all: nothing to do if
         // this fails.
@@ -751,6 +778,7 @@ pub(super) unsafe fn finish(
     owner: Option<WindowRef>,
     silent: bool,
     elevate: bool,
+    progress: Option<&std::sync::Arc<crate::types::OpProgress>>,
 ) -> Result<OpOutcome, PlatformError> {
     let flags = if silent { flags | FOF_NO_UI } else { flags };
     let flags = if elevate {
@@ -770,6 +798,10 @@ pub(super) unsafe fn finish(
     } else {
         flags
     };
+    if let Some(progress) = progress {
+        // SAFETY: guaranteed by the caller, see `# Safety`.
+        unsafe { attach_cancel(fo, progress) };
+    }
     // SAFETY: guaranteed by the caller, see `# Safety`.
     unsafe { fo.SetOperationFlags(flags) }?;
     if let (Some(hwnd), false) = (owner, silent) {

@@ -28,6 +28,7 @@
 
 use crate::assets::Icon;
 use std::any::{Any, TypeId};
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -724,16 +725,53 @@ impl Render for DragPreview {
     }
 }
 
-/// Volume or share root: the first path component, lowercased. Each server and each phone is a
-/// volume of its own (its origin).
-pub(crate) fn volume(path: &Path) -> Option<String> {
+fn unc_volume(server: &OsStr, share: &OsStr) -> String {
+    format!(
+        r"\\{}\{}",
+        server.to_string_lossy().to_lowercase(),
+        share.to_string_lossy().to_lowercase()
+    )
+}
+
+fn unc_share_volume(path: &Path) -> Option<String> {
+    let Component::Prefix(prefix) = path.components().next()? else {
+        return None;
+    };
+    match prefix.kind() {
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+            Some(unc_volume(server, share))
+        }
+        _ => None,
+    }
+}
+
+fn resolve_unc_path(path: &Path) -> Option<PathBuf> {
+    use arke_core::net::NetProbe as _;
+    crate::platform::sys::SystemNetProbe.unc(path)
+}
+
+fn volume_with(path: &Path, resolve_unc: impl FnOnce(&Path) -> Option<PathBuf>) -> Option<String> {
     if let Some(url) = arke_core::remote::RemoteUrl::from_path(path) {
         return Some(url.origin());
     }
-    match path.components().next()? {
-        Component::Prefix(p) => Some(p.as_os_str().to_string_lossy().to_ascii_lowercase()),
-        _ => None,
+    let Component::Prefix(prefix) = path.components().next()? else {
+        return None;
+    };
+    match prefix.kind() {
+        Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+            Some(unc_volume(server, share))
+        }
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => resolve_unc(path)
+            .and_then(|unc| unc_share_volume(&unc))
+            .or_else(|| Some(format!("{}:", char::from(letter).to_ascii_lowercase()))),
+        _ => Some(prefix.as_os_str().to_string_lossy().to_lowercase()),
     }
+}
+
+/// Volume or share root, lowercased: a drive letter (`c:`), a UNC share (`\\nas\share`, including
+/// mapped drives resolved to their share and `\\?\` / `\\?\UNC\` paths), or a remote origin.
+pub(crate) fn volume(path: &Path) -> Option<String> {
+    volume_with(path, resolve_unc_path)
 }
 
 /// The volume all of `paths` are on; `None` when they are on several, or it isn't known.
@@ -764,21 +802,59 @@ pub(crate) fn dest_kind(path: &Path) -> DestKind {
     }
 }
 
+fn drop_path_with(path: &Path, resolve_unc: impl Fn(&Path) -> Option<PathBuf>) -> PathBuf {
+    if let Some(Component::Prefix(prefix)) = path.components().next()
+        && matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        && let Some(unc) = resolve_unc(path)
+    {
+        return unc;
+    }
+    path.to_path_buf()
+}
+
 /// Whether dropping `sources` into `dest` would do anything: not into the folder they are all in
 /// already, nor into one of them or a folder inside one.
 pub(crate) fn useful_drop(sources: &[PathBuf], dest: &Path) -> bool {
     !sources.is_empty() && !already_in(sources, dest) && !into_itself(sources, dest)
 }
 
+fn already_in_with(
+    sources: &[PathBuf],
+    dest: &Path,
+    resolve_unc: impl Fn(&Path) -> Option<PathBuf>,
+) -> bool {
+    if sources.is_empty() {
+        return false;
+    }
+    let dest = drop_path_with(dest, &resolve_unc);
+    sources.iter().all(|p| {
+        let src = drop_path_with(p, &resolve_unc);
+        src.parent()
+            .is_some_and(|parent| arke_core::path::same(parent, &dest))
+    })
+}
+
 /// Whether `sources` are all in `dest` already: a move there does nothing, but a copy or
 /// shortcuts there do, as the drop menu offers them (#667).
 pub(crate) fn already_in(sources: &[PathBuf], dest: &Path) -> bool {
-    !sources.is_empty() && sources.iter().all(|p| p.parent() == Some(dest))
+    already_in_with(sources, dest, resolve_unc_path)
+}
+
+fn into_itself_with(
+    sources: &[PathBuf],
+    dest: &Path,
+    resolve_unc: impl Fn(&Path) -> Option<PathBuf>,
+) -> bool {
+    let dest = drop_path_with(dest, &resolve_unc);
+    sources.iter().any(|p| {
+        let src = drop_path_with(p, &resolve_unc);
+        arke_core::path::is_within(&dest, &src)
+    })
 }
 
 /// Whether `dest` is one of `sources` or inside one: nothing can go there.
 fn into_itself(sources: &[PathBuf], dest: &Path) -> bool {
-    sources.iter().any(|p| dest.starts_with(p))
+    into_itself_with(sources, dest, resolve_unc_path)
 }
 
 /// Whether an item named `name` (not a folder) opens files dropped on it, as File Explorer has
@@ -2382,6 +2458,80 @@ mod tests {
         assert!(!already_in(&src, Path::new(r"C:\d\target")));
         assert!(!already_in(&folder, Path::new(r"C:\d\target\sub")));
         assert!(!already_in(&[], Path::new(r"C:\e")));
+    }
+
+    #[test]
+    fn network_shares_and_mapped_drives_match_their_volume() {
+        let probe = |path: &Path| {
+            let s = path.to_str()?;
+            let rest = s.strip_prefix(r"\\?\").unwrap_or(s);
+            let tail = rest
+                .get(2..)
+                .unwrap_or_default()
+                .trim_start_matches('\\');
+            let join = |base: &str| {
+                if tail.is_empty() {
+                    PathBuf::from(base)
+                } else {
+                    PathBuf::from(base).join(tail)
+                }
+            };
+            match rest.chars().next()?.to_ascii_uppercase() {
+                'E' if rest.get(1..2) == Some(":") => Some(join(r"\\Qnap\Software")),
+                'X' if rest.get(1..2) == Some(":") => Some(join(r"\\Qnap\Software\Team")),
+                'F' if rest.get(1..2) == Some(":") => Some(join(r"\\Qnap\Data")),
+                _ => None,
+            }
+        };
+        assert_eq!(
+            volume_with(Path::new(r"\\Qnap\av\a.txt"), probe),
+            volume_with(Path::new(r"\\?\UNC\qnap\AV\b.txt"), probe)
+        );
+        assert_ne!(
+            volume_with(Path::new(r"\\Qnap\av\a.txt"), probe),
+            volume_with(Path::new(r"\\Qnap\avext\a.txt"), probe)
+        );
+        assert_eq!(
+            volume_with(Path::new(r"E:\foo\a.txt"), probe),
+            volume_with(Path::new(r"\\Qnap\Software\bar"), probe)
+        );
+        assert_eq!(
+            volume_with(Path::new(r"\\?\E:\foo\a.txt"), probe),
+            volume_with(Path::new(r"\\Qnap\Software\bar"), probe)
+        );
+        assert_eq!(
+            volume_with(Path::new(r"E:\foo\a.txt"), probe),
+            volume_with(Path::new(r"X:\bar\b.txt"), probe)
+        );
+        assert_ne!(
+            volume_with(Path::new(r"E:\foo\a.txt"), probe),
+            volume_with(Path::new(r"F:\bar\b.txt"), probe)
+        );
+        assert_eq!(
+            volume_with(Path::new(r"\\?\C:\a.txt"), probe),
+            volume_with(Path::new(r"C:\b.txt"), probe)
+        );
+
+        assert!(already_in_with(
+            &[PathBuf::from(r"\\Qnap\av\a.txt")],
+            Path::new(r"\\qnap\AV"),
+            probe
+        ));
+        assert!(already_in_with(
+            &[PathBuf::from(r"E:\foo\a.txt")],
+            Path::new(r"\\Qnap\Software\foo"),
+            probe
+        ));
+        assert!(into_itself_with(
+            &[PathBuf::from(r"E:\foo")],
+            Path::new(r"\\Qnap\Software\foo\sub"),
+            probe
+        ));
+        assert!(!into_itself_with(
+            &[PathBuf::from(r"E:\foo")],
+            Path::new(r"\\Qnap\Software\foobar"),
+            probe
+        ));
     }
 
     #[test]

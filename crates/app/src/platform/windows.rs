@@ -2776,7 +2776,7 @@ fn count_size(op: &FileOp, progress: &Arc<crate::shell::OpProgress>) {
     if let Some(sources) = sources {
         let progress = Arc::clone(progress);
         crate::platform::spawn_thread("op-size", move || {
-            if let Some(total) = total_size(&sources) {
+            if let Some(total) = total_size(&sources, &progress.cancel) {
                 progress
                     .bytes_total
                     .store(total, std::sync::atomic::Ordering::Relaxed);
@@ -2786,15 +2786,19 @@ fn count_size(op: &FileOp, progress: &Arc<crate::shell::OpProgress>) {
 }
 
 /// Total size of these files and folders (recursive, symlinks not followed). Gives up with `None`
-/// past 300k entries or 5 seconds; speed then uses completed files. Call from a background thread.
-fn total_size(sources: &[PathBuf]) -> Option<u64> {
+/// on cancel, past 300k entries or 5 seconds; speed then uses completed files. Call from a
+/// background thread.
+fn total_size(sources: &[PathBuf], cancel: &std::sync::atomic::AtomicBool) -> Option<u64> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let mut stack: Vec<PathBuf> = sources.to_vec();
     let mut total = 0u64;
     let mut seen = 0usize;
     while let Some(path) = stack.pop() {
         seen += 1;
-        if seen > 300_000 || std::time::Instant::now() > deadline {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed)
+            || seen > 300_000
+            || std::time::Instant::now() > deadline
+        {
             return None;
         }
         let Ok(meta) = std::fs::symlink_metadata(&path) else {

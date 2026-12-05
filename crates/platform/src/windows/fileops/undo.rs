@@ -11,7 +11,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::PCWSTR;
 
-use super::engine::{finish, run};
+use super::engine::{Tracking, finish, run};
 use super::perform::with_failures;
 use super::recorder::Recorder;
 use super::recycle_bin::forget_recycled;
@@ -51,13 +51,22 @@ pub fn undo_tracked(
             Undo::PutBack(_) => Some(Guard::new(Vec::new())),
             Undo::Remove(_) => None,
         },
+        cancelled: std::cell::Cell::new(false),
     }
     .into();
     HIDE_PROGRESS.set(true);
-    let result = undo_with(undo, owner, false, Some(&recorder));
+    let tracking = Tracking {
+        sink: &recorder,
+        progress: Some(progress),
+    };
+    let result = undo_with(undo, owner, false, Some(tracking));
     HIDE_PROGRESS.set(false);
     // SAFETY: recorder wraps the Recorder created above on this thread; as_impl returns it.
     let sink = unsafe { windows::core::AsImpl::<Recorder>::as_impl(&recorder) };
+    let result = match result {
+        Ok(OpOutcome::Done) if sink.cancelled.get() => Ok(OpOutcome::Cancelled),
+        other => other,
+    };
     let refused: Vec<ItemFailure> = failures(sink.failed.take())
         .into_iter()
         .filter(|f| f.reason == arke_core::failure::FailReason::NameTaken)
@@ -73,7 +82,7 @@ fn undo_with(
     undo: &Undo,
     owner: Option<WindowRef>,
     silent: bool,
-    sink: Option<&IFileOperationProgressSink>,
+    tracking: Option<Tracking<'_>>,
 ) -> Result<OpOutcome, PlatformError> {
     match undo {
         // Created items already gone count as undone.
@@ -84,7 +93,7 @@ fn undo_with(
             },
             owner,
             silent,
-            sink,
+            tracking,
             &mut Vec::new(),
             // An undo isn't offered for undo itself: without the sink only its progress is lost.
             &mut false,
@@ -92,12 +101,17 @@ fn undo_with(
             false,
         ),
         Undo::PutBack(items) => {
+            let sink = tracking.map(|t| t.sink);
+            let progress = tracking.and_then(|t| t.progress);
             let _com = Com::init()?;
             // SAFETY: COM is initialized on this thread.
             let fo: IFileOperation = unsafe { CoCreateInstance(&FileOperation, None, CLSCTX_ALL) }?;
             let mut queued = 0usize;
             let mut refused = Vec::new();
             for item in items {
+                if progress.is_some_and(|p| p.cancel.load(std::sync::atomic::Ordering::Relaxed)) {
+                    return Ok(OpOutcome::Cancelled);
+                }
                 if put_back_directly(item, &mut refused) {
                     continue;
                 }
@@ -154,7 +168,7 @@ fn undo_with(
                 FILEOPERATION_FLAGS(0)
             };
             // SAFETY: COM is initialized on this thread and fo was created on it.
-            let result = unsafe { finish(&fo, flags, owner, silent, false) };
+            let result = unsafe { finish(&fo, flags, owner, silent, false, progress) };
             if let Some(cookie) = cookie {
                 // The operation is over and fo is released right after, sink and all: nothing to
                 // do if this fails.

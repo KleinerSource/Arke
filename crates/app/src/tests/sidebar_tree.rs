@@ -314,6 +314,96 @@ fn this_pc_collapses_and_stops_following(cx: &mut TestAppContext) {
     assert!(shows(cx, "Local Disk (C:)"));
 }
 
+/// Following the current folder also expands mapped network drives under Network, stops while
+/// Network is collapsed, and catches up when expanded again.
+#[gpui::test]
+fn the_tree_follows_a_mapped_network_drive_under_network(cx: &mut TestAppContext) {
+    let fs = fs();
+    fs.insert_dir(r"Z:\", vec![dir("docs")]);
+    fs.insert_dir(r"Z:\docs", vec![dir("reports")]);
+    fs.insert_dir(r"Z:\docs\reports", vec![dir("2026")]);
+    fs.insert_dir(r"Z:\docs\reports\2026", Vec::new());
+
+    cx.update(|cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.sidebar_follow = true, cx));
+    });
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().extend([
+        Place {
+            label: "Local Disk (C:)".into(),
+            path: PathBuf::from(r"C:\"),
+            kind: PlaceKind::Drive {
+                remote: false,
+                space: None,
+            },
+        },
+        Place {
+            label: "Docs (Z:)".into(),
+            path: PathBuf::from(r"Z:\"),
+            kind: PlaceKind::Drive {
+                remote: true,
+                space: None,
+            },
+        },
+    ]);
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"Z:\docs\reports");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", |v| {
+        loaded(r"Z:\docs\reports")(v) && v.places.len() > 2
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+
+    settle(cx, "mapped drive expands under Network", |cx| {
+        expanded(&ws, cx, r"Z:\") && expanded(&ws, cx, r"Z:\docs") && shows(cx, "reports")
+    });
+    assert_eq!(marked(cx), ["reports"]);
+
+    let header = cx
+        .debug_bounds("network-header")
+        .expect("Network has a heading")
+        .center();
+    click(cx, header, 1);
+    refresh(cx);
+    open(&ws, cx, r"Z:\docs\reports\2026");
+    for _ in 0..5 {
+        refresh(cx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !expanded(&ws, cx, r"Z:\docs\reports"),
+        "nothing opens while Network is collapsed"
+    );
+
+    let header = cx.debug_bounds("network-header").unwrap().center();
+    click(cx, header, 1);
+    settle(cx, "Network catches up with 2026", |cx| {
+        expanded(&ws, cx, r"Z:\docs\reports") && shows(cx, "2026")
+    });
+    assert_eq!(marked(cx), ["2026"]);
+}
+
+/// Following the current folder also expands recent UNC shares under Network, even when This PC
+/// is collapsed.
+#[gpui::test]
+fn the_tree_follows_a_unc_share_under_network(cx: &mut TestAppContext) {
+    let fs = fs();
+    fs.insert_dir(r"\\nas\av", vec![dir("movies")]);
+    fs.insert_dir(r"\\nas\av\movies", vec![dir("2026")]);
+    fs.insert_dir(r"\\nas\av\movies\2026", vec![file("clip.mkv", 1)]);
+    let (ws, cx) = window_at(cx, fs, r"C:\work");
+    change(cx, |st| {
+        st.net_places = vec![PathBuf::from(r"\\nas\av")];
+        st.collapsed_sections = vec![crate::settings::SidebarSection::ThisPc];
+    });
+    open(&ws, cx, r"\\nas\av\movies\2026");
+    settle(cx, "UNC share expands under Network", |cx| {
+        expanded(&ws, cx, r"\\nas\av")
+            && expanded(&ws, cx, r"\\nas\av\movies")
+            && shows(cx, "2026")
+    });
+    assert_eq!(marked(cx), ["2026"]);
+}
+
 /// The row of a folder deep in a long list is scrolled into view when the tree opens to it.
 #[gpui::test]
 fn the_current_folder_is_scrolled_into_view(cx: &mut TestAppContext) {

@@ -322,11 +322,13 @@ pub(crate) struct Sidebar {
     pub(super) place_rename: Option<super::place_rename::PlaceRename>,
     /// The favorite being renamed in place (#259).
     pub(super) favorite_rename: Option<FavoriteRename>,
-    /// Folders the tree expanded by itself to show the current folder (#241). They collapse again
-    /// once the current folder moves elsewhere; folders the user expands are never in here.
-    pub(super) tree_auto: std::collections::HashSet<PathBuf>,
-    /// The folder the tree last followed, and how many places This PC had then.
-    pub(super) followed: Option<(PathBuf, usize)>,
+    /// Folders the tree expanded by itself to show the current folder (#241), keyed by
+    /// [`arke_core::path::key`]. They collapse again once the current folder moves elsewhere;
+    /// folders the user expands are never in here.
+    pub(super) tree_auto: std::collections::HashSet<String>,
+    /// The folder the tree last followed and the root under This PC or Network it matched, both
+    /// keyed by [`arke_core::path::key`].
+    pub(super) followed: Option<(String, Option<String>)>,
     /// A follow is already scheduled for after this frame (the sidebar draws from `&self`).
     pub(super) follow_pending: std::cell::Cell<bool>,
     /// Set to stop the previous follow's listing when the current folder changes again.

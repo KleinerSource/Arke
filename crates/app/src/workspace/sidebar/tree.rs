@@ -53,56 +53,62 @@ type TreeChildren = Option<Rc<[PathBuf]>>;
 
 /// The sidebar's folder trees: which folders are open under the favorites list and under This
 /// PC and Network, the subfolders listed so far, and the node just toggled. Only this module
-/// reads or changes it; tests read it through its methods.
+/// reads or changes it; tests read it through its methods. Keys come from
+/// [`arke_core::path::key`], so UNC roots without a trailing backslash match `Path::ancestors()`
+/// and Windows paths match regardless of case.
 #[derive(Default)]
 pub(crate) struct Tree {
     /// Folders open under This PC and Network.
-    open: HashSet<PathBuf>,
+    open: HashSet<String>,
     /// The folders opened under the favorites list (#424): the same folder under This PC opens on
     /// its own, and following the current folder never touches these.
-    fav_open: HashSet<PathBuf>,
+    fav_open: HashSet<String>,
     /// The node just expanded or collapsed: its chevron turns and its children fade in.
-    cue: (Option<PathBuf>, crate::motion::Cue),
+    cue: (Option<String>, crate::motion::Cue),
     /// `cue` is a row under the favorites list, not the same folder under This PC.
     cue_fav: bool,
-    children: std::collections::HashMap<PathBuf, TreeChildren>,
+    children: std::collections::HashMap<String, TreeChildren>,
     /// Folders a background check found to have no subfolders (no chevron in the tree).
-    leaf: HashSet<PathBuf>,
+    leaf: HashSet<String>,
 }
 
 impl Tree {
     /// The folders open in the tree under the favorites list (`favorite`) or under This PC and
     /// Network (#424).
-    const fn open_in(&self, favorite: bool) -> &HashSet<PathBuf> {
+    const fn open_in(&self, favorite: bool) -> &HashSet<String> {
         if favorite { &self.fav_open } else { &self.open }
     }
 
     /// Whether `path` is open in the tree under the favorites list (`favorite`) or under This PC.
     pub(crate) fn is_open(&self, path: &Path, favorite: bool) -> bool {
-        self.open_in(favorite).contains(path)
+        self.open_in(favorite)
+            .contains(&arke_core::path::key(path))
     }
 
     /// The subfolders listed for `path`: `None` if it was never listed, `Some(None)` while it is.
     pub(crate) fn children(&self, path: &Path) -> Option<&TreeChildren> {
-        self.children.get(path)
+        self.children.get(&arke_core::path::key(path))
     }
 
     /// A background check found that `path` has no subfolders.
     pub(crate) fn is_leaf(&self, path: &Path) -> bool {
-        self.leaf.contains(path)
+        self.leaf.contains(&arke_core::path::key(path))
     }
 
     /// The row's cue, if `path` in the tree under the favorites (`favorite`) or This PC was just
     /// toggled.
     fn cue_of(&self, path: &Path, favorite: bool) -> Option<&crate::motion::Cue> {
-        (self.cue.0.as_deref() == Some(path) && self.cue_fav == favorite).then_some(&self.cue.1)
+        let key = arke_core::path::key(path);
+        (self.cue.0.as_deref() == Some(key.as_str()) && self.cue_fav == favorite)
+            .then_some(&self.cue.1)
     }
 
     /// Opens or closes `path` in the tree under the favorites (`favorite`) or This PC, and cues
     /// its row. Returns whether it is open now; then it is marked as being listed, keeping what
     /// was listed before.
     fn toggle(&mut self, path: &Path, favorite: bool) -> bool {
-        self.cue.0 = Some(path.to_path_buf());
+        let key = arke_core::path::key(path);
+        self.cue.0 = Some(key.clone());
         self.cue_fav = favorite;
         self.cue.1.fire();
         let open = if favorite {
@@ -110,44 +116,51 @@ impl Tree {
         } else {
             &mut self.open
         };
-        if open.remove(path) {
+        if open.remove(&key) {
             return false;
         }
-        open.insert(path.to_path_buf());
+        open.insert(key.clone());
         // Relisted on every expand since the folder may have changed; the old result shows
         // meanwhile.
-        self.children.entry(path.to_path_buf()).or_insert(None);
+        self.children.entry(key).or_insert(None);
         true
     }
 
-    /// Opens `dir` under This PC for following the current folder; whether it was closed.
+    /// Opens `dir` under This PC or Network for following the current folder; whether it was
+    /// closed.
     fn follow_open(&mut self, dir: &Path) -> bool {
-        self.open.insert(dir.to_path_buf())
+        self.open.insert(arke_core::path::key(dir))
     }
 
-    /// Closes `dir` under This PC again once following no longer needs it open.
-    fn follow_close(&mut self, dir: &Path) {
-        self.open.remove(dir);
+    /// Closes `dir` (keyed by [`arke_core::path::key`]) under This PC or Network again once
+    /// following no longer needs it open.
+    fn follow_close_key(&mut self, key: &str) {
+        self.open.remove(key);
     }
 
     /// Whether `dir` must be listed to show `next` under it; if so it is marked as being listed.
     /// Listed before with `next` there, nothing needs reading.
     fn wants_listing(&mut self, dir: &Path, next: &Path) -> bool {
-        let listed =
-            matches!(self.children.get(dir), Some(Some(list)) if list.iter().any(|d| d == next));
+        let key = arke_core::path::key(dir);
+        let listed = matches!(
+            self.children.get(&key),
+            Some(Some(list)) if list.iter().any(|d| arke_core::path::same(d, next))
+        );
         if !listed {
-            self.children.entry(dir.to_path_buf()).or_insert(None);
+            self.children.entry(key).or_insert(None);
         }
         !listed
     }
 
     /// `dir`'s subfolders arrived; `leaves` are those of them with no subfolders of their own.
-    fn listed(&mut self, dir: PathBuf, dirs: Vec<PathBuf>, leaves: Vec<PathBuf>) {
+    fn listed(&mut self, dir: &Path, dirs: Vec<PathBuf>, leaves: Vec<PathBuf>) {
         for child in &dirs {
-            self.leaf.remove(child);
+            self.leaf.remove(&arke_core::path::key(child));
         }
-        self.leaf.extend(leaves);
-        self.children.insert(dir, Some(dirs.into()));
+        self.leaf
+            .extend(leaves.iter().map(|p| arke_core::path::key(p)));
+        self.children
+            .insert(arke_core::path::key(dir), Some(dirs.into()));
     }
 }
 
@@ -157,26 +170,28 @@ impl Sidebar {
     /// closes. Returns whether it opened without its subfolders listed yet.
     pub(super) fn toggle_folder(&mut self, path: &Path, favorite: bool) -> bool {
         if !favorite {
-            self.tree_auto.remove(path);
+            self.tree_auto.remove(&arke_core::path::key(path));
         }
         self.tree.toggle(path, favorite)
     }
 
-    /// Opens the tree under This PC down to `here` and closes what an earlier folder opened that
-    /// this one doesn't need. `mapped` says mapped drives are listed under This PC (Network is
-    /// hidden); `off` that following is off, or This PC is collapsed or hidden. Returns the
-    /// folders on the way still to be listed, in order, or `None` when nothing changed: following
-    /// is off, `here` was followed already with as many places, or it is a favorite shown as it
-    /// is (#424).
+    /// Opens the tree under This PC and Network down to `here` and closes what an earlier folder
+    /// opened that this one doesn't need. `roots` are the visible tree roots under This PC and
+    /// Network; `off` says following is off or neither section is open. Returns the folders on the
+    /// way still to be listed, in order, or `None` when nothing changed: following is off, `here`
+    /// was followed already with the same root, or it is a favorite shown as it is (#424).
     pub(super) fn follow(
         &mut self,
-        here: PathBuf,
-        places: &[Place],
-        mapped: bool,
+        here: &Path,
+        roots: &[&Path],
         off: bool,
     ) -> Option<Vec<PathBuf>> {
-        // Followed again when This PC's places change too: they load after the first frame.
-        let key = (here.clone(), this_pc_count(places, mapped));
+        // Followed again when the matching root changes too: places load after the first frame
+        // and network shares appear as they are visited.
+        let key = (
+            arke_core::path::key(here),
+            follow_root(roots, here).map(arke_core::path::key),
+        );
         // Turned off (#299), the tree is the user's alone.
         if off || self.followed.as_ref() == Some(&key) {
             return None;
@@ -190,29 +205,30 @@ impl Sidebar {
         if let Some(cancel) = self.follow_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
-        let chain = follow_chain(places, &here, mapped);
-        let stale: Vec<PathBuf> = self
+        let chain = follow_chain(roots, here);
+        let chain_keys: HashSet<String> = chain.iter().map(|d| arke_core::path::key(d)).collect();
+        let stale: Vec<String> = self
             .tree_auto
             .iter()
-            .filter(|dir| !chain.contains(*dir))
+            .filter(|dir| !chain_keys.contains(*dir))
             .cloned()
             .collect();
         for dir in &stale {
             self.tree_auto.remove(dir);
-            self.tree.follow_close(dir);
+            self.tree.follow_close_key(dir);
         }
         let mut to_list = Vec::new();
         for (ix, dir) in chain.iter().enumerate() {
             if self.tree.follow_open(dir) {
-                self.tree_auto.insert(dir.clone());
+                self.tree_auto.insert(arke_core::path::key(dir));
             }
-            let next = chain.get(ix + 1).unwrap_or(&here);
+            let next = chain.get(ix + 1).map_or(here, PathBuf::as_path);
             if self.tree.wants_listing(dir, next) {
                 to_list.push(dir.clone());
             }
         }
-        // The sidebar scrolls to the folder's row under This PC, in a favorite or not (#424):
-        // following never opens a favorite's own row, so this is where the folder is.
+        // The sidebar scrolls to the folder's row under This PC or Network, in a favorite or not
+        // (#424): following never opens a favorite's own row, so this is where the folder is.
         self.reveal.set(to_list.is_empty());
         Some(to_list)
     }
@@ -245,7 +261,8 @@ impl Sidebar {
             .filter(|cue| cue.live_at(std::time::Instant::now()))
             .map(crate::motion::Cue::serial);
         // A favorite that is the current folder is the selected row, not its twin under This PC.
-        let here = current == Some(path) && (favorite || !self.fav_here.get());
+        let here = current.is_some_and(|c| arke_core::path::same(c, path))
+            && (favorite || !self.fav_here.get());
         if here {
             // Where the current folder's row is, for scrolling it into view (#241).
             self.here_row.set(Some(out.len()));
@@ -274,7 +291,7 @@ impl Sidebar {
         let key = SharedString::from(format!("{side}tree-{depth}-{}", path.display()));
         if !here
             && let Some(current) = current
-            && current.starts_with(path)
+            && arke_core::path::is_within(current, path)
         {
             // F6 lands here when the current folder's own row isn't shown.
             self.keys.note_ancestor(path.components().count(), &key);
@@ -531,11 +548,14 @@ impl Sidebar {
         items: &mut Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) {
-        self.here_row.set(None);
         for place in places.iter().filter(|p| in_this_pc(p.kind, mapped)) {
             self.render_device(place, current, items, cx);
         }
-        // The tree just opened to the current folder: scroll its row into view if needed.
+    }
+
+    /// Scrolls the current folder's row under This PC or Network into view once the tree has
+    /// opened to it.
+    pub(super) fn reveal_here(&self) {
         if self.reveal.replace(false)
             && let Some(ix) = self.here_row.get()
         {
@@ -748,29 +768,89 @@ const fn in_this_pc(kind: PlaceKind, mapped: bool) -> bool {
     }
 }
 
-/// How many places This PC lists.
-fn this_pc_count(places: &[Place], mapped: bool) -> usize {
-    places.iter().filter(|p| in_this_pc(p.kind, mapped)).count()
+/// The roots under This PC and Network the tree can open down from when following (#241).
+fn follow_roots<'a>(
+    places: &'a [Place],
+    net_places: &'a [PathBuf],
+    remote_places: &'a [crate::settings::RemotePlace],
+    this_pc_open: bool,
+    network_open: bool,
+    network_hidden: bool,
+) -> Vec<&'a Path> {
+    let mut roots = Vec::new();
+    if this_pc_open {
+        roots.extend(
+            places
+                .iter()
+                .filter(|p| in_this_pc(p.kind, network_hidden))
+                .map(|p| p.path.as_path()),
+        );
+    }
+    if network_open {
+        roots.extend(
+            places
+                .iter()
+                .filter(|p| matches!(p.kind, PlaceKind::Drive { remote: true, .. }))
+                .map(|p| p.path.as_path()),
+        );
+        roots.extend(net_places.iter().map(PathBuf::as_path));
+        roots.extend(remote_places.iter().map(|p| p.url.as_path()));
+    }
+    roots
 }
 
-/// The folders the tree opens to show `here` (#241): from the This PC root that holds it (the
-/// innermost one, so the user folder wins over its drive) down to its parent. Empty when `here`
-/// is a root itself or isn't under This PC.
-fn follow_chain(places: &[Place], here: &Path, mapped: bool) -> Vec<PathBuf> {
-    let Some(root) = places
+/// The innermost root in `roots` that holds `here`, so a user folder wins over its drive.
+fn follow_root<'a>(roots: &[&'a Path], here: &Path) -> Option<&'a Path> {
+    let here_key = arke_core::path::key(here);
+    roots
         .iter()
-        .filter(|p| in_this_pc(p.kind, mapped) && here.starts_with(&p.path))
-        .map(|p| p.path.as_path())
-        .max_by_key(|root| root.components().count())
-    else {
+        .copied()
+        .filter(|root| arke_core::path::key_within(&here_key, &arke_core::path::key(root)))
+        .max_by_key(|root| arke_core::path::key(root).len())
+}
+
+/// The folders the tree opens to show `here` (#241): from the visible root that holds it (the
+/// innermost one, so the user folder wins over its drive) down to its parent. Empty when `here`
+/// is a root itself or isn't under any visible root.
+fn follow_chain(roots: &[&Path], here: &Path) -> Vec<PathBuf> {
+    let Some(root) = follow_root(roots, here) else {
         return Vec::new();
     };
-    let mut chain: Vec<PathBuf> = here
-        .ancestors()
-        .skip(1)
-        .take_while(|dir| dir.starts_with(root))
-        .map(Path::to_path_buf)
-        .collect();
+    let root_key = arke_core::path::key(root);
+    if arke_core::path::key(here) == root_key {
+        return Vec::new();
+    }
+    let mut chain = Vec::new();
+    if let (Some(_), Some(mut url)) = (
+        arke_core::remote::RemoteUrl::from_path(root),
+        arke_core::remote::RemoteUrl::from_path(here),
+    ) {
+        while let Some(parent) = url.parent() {
+            let dir = parent.to_path();
+            let key = arke_core::path::key(&dir);
+            if !arke_core::path::key_within(&key, &root_key) {
+                break;
+            }
+            if key == root_key {
+                chain.push(root.to_path_buf());
+                break;
+            }
+            chain.push(dir);
+            url = parent;
+        }
+    } else {
+        for dir in here.ancestors().skip(1) {
+            let key = arke_core::path::key(dir);
+            if !arke_core::path::key_within(&key, &root_key) {
+                break;
+            }
+            if key == root_key {
+                chain.push(root.to_path_buf());
+                break;
+            }
+            chain.push(dir.to_path_buf());
+        }
+    }
     chain.reverse();
     chain
 }
@@ -908,7 +988,7 @@ impl Workspace {
         }
         cx.spawn(async move |this, cx| {
             if let Ok((dirs, leaves)) = rx.recv_async().await {
-                let _ = this.update(cx, |this, cx| this.tree_listed(path, dirs, leaves, cx));
+                let _ = this.update(cx, |this, cx| this.tree_listed(&path, dirs, leaves, cx));
             }
         })
         .detach();
@@ -918,7 +998,7 @@ impl Workspace {
     /// A folder's subfolders arrived from the background.
     fn tree_listed(
         &mut self,
-        dir: PathBuf,
+        dir: &Path,
         dirs: Vec<PathBuf>,
         leaves: Vec<PathBuf>,
         cx: &mut Context<Self>,
@@ -928,25 +1008,41 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Opens the tree under This PC down to `here`, the active pane's folder, and marks it there
-    /// (#241). Folders opened for an earlier folder close again unless the new one needs them;
-    /// folders the user opened stay. Only the folders on the way are listed, one after another on
-    /// a background thread, and a newer folder stops an older listing.
+    /// Opens the tree under This PC and Network down to `here`, the active pane's folder, and marks
+    /// it there (#241). Folders opened for an earlier folder close again unless the new one needs
+    /// them; folders the user opened stay. Only the folders on the way are listed, one after
+    /// another on a background thread, and a newer folder stops an older listing.
     fn follow_tree(&mut self, here: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(here) = here else {
             // A page covers the folder: the tree stays as it is.
             return;
         };
         let places = Arc::clone(&self.active_view().read(cx).places);
-        let settings = &SettingsStore::global(cx).read(cx).settings;
-        let mapped = settings.is_hidden(SidebarSection::Network);
-        let off = settings.is_collapsed(SidebarSection::ThisPc)
-            || settings.is_hidden(SidebarSection::ThisPc)
-            || !settings.sidebar_follow;
-        let Some(to_list) = self
-            .sidebar
-            .update(cx, |s, _| s.follow(here, &places, mapped, off))
-        else {
+        let (this_pc_open, network_open, network_hidden, follow_on, net_places, remote_places) = {
+            let settings = &SettingsStore::global(cx).read(cx).settings;
+            let this_pc_open = !settings.is_collapsed(SidebarSection::ThisPc)
+                && !settings.is_hidden(SidebarSection::ThisPc);
+            let network_hidden = settings.is_hidden(SidebarSection::Network);
+            let network_open = !settings.is_collapsed(SidebarSection::Network) && !network_hidden;
+            (
+                this_pc_open,
+                network_open,
+                network_hidden,
+                settings.sidebar_follow,
+                settings.net_places.clone(),
+                settings.remote_places.clone(),
+            )
+        };
+        let off = (!this_pc_open && !network_open) || !follow_on;
+        let roots = follow_roots(
+            &places,
+            &net_places,
+            &remote_places,
+            this_pc_open,
+            network_open,
+            network_hidden,
+        );
+        let Some(to_list) = self.sidebar.update(cx, |s, _| s.follow(&here, &roots, off)) else {
             return;
         };
         cx.notify();
@@ -979,7 +1075,7 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             while let Ok((dir, dirs, leaves)) = rx.recv_async().await {
                 if this
-                    .update(cx, |this, cx| this.tree_listed(dir, dirs, leaves, cx))
+                    .update(cx, |this, cx| this.tree_listed(&dir, dirs, leaves, cx))
                     .is_err()
                 {
                     return;
@@ -1012,7 +1108,8 @@ impl Workspace {
 
 impl Sidebar {
     /// The tree follows the folder (#241). Drawing can't change the tree, so following runs right
-    /// after this frame, once per change of folder (or of This PC's places, which load later).
+    /// after this frame, once per change of folder (or of the matching root under This PC or
+    /// Network).
     pub(super) fn schedule_follow(
         &self,
         current: Option<&PathBuf>,
@@ -1023,15 +1120,29 @@ impl Sidebar {
         let Some(here) = current.filter(|_| !self.fav_here.get()) else {
             return;
         };
-        let mapped = SettingsStore::global(cx)
-            .read(cx)
-            .settings
-            .is_hidden(SidebarSection::Network);
-        let count = this_pc_count(places, mapped);
-        let followed = self
-            .followed
-            .as_ref()
-            .is_some_and(|(path, n)| path == here && *n == count);
+        let key = {
+            let settings = &SettingsStore::global(cx).read(cx).settings;
+            if !settings.sidebar_follow {
+                return;
+            }
+            let this_pc_open = !settings.is_collapsed(SidebarSection::ThisPc)
+                && !settings.is_hidden(SidebarSection::ThisPc);
+            let network_hidden = settings.is_hidden(SidebarSection::Network);
+            let network_open = !settings.is_collapsed(SidebarSection::Network) && !network_hidden;
+            let roots = follow_roots(
+                places,
+                &settings.net_places,
+                &settings.remote_places,
+                this_pc_open,
+                network_open,
+                network_hidden,
+            );
+            (
+                arke_core::path::key(here),
+                follow_root(&roots, here).map(arke_core::path::key),
+            )
+        };
+        let followed = self.followed.as_ref() == Some(&key);
         if followed || self.follow_pending.replace(true) {
             return;
         }
@@ -1153,39 +1264,66 @@ mod tests {
             ),
             drive(r"Z:\", true),
         ];
-        let paths = |chain: Vec<PathBuf>| -> Vec<String> {
-            chain.iter().map(|p| p.display().to_string()).collect()
+        let shares = [PathBuf::from(r"\\nas\docs")];
+        let remotes = [crate::settings::RemotePlace {
+            url: PathBuf::from("sftp://u@h/srv"),
+            ..crate::settings::RemotePlace::default()
+        }];
+        let chain = |path: &str, this_pc_open: bool, network_open: bool, network_hidden: bool| {
+            let roots = follow_roots(
+                &places,
+                &shares,
+                &remotes,
+                this_pc_open,
+                network_open,
+                network_hidden,
+            );
+            follow_chain(&roots, Path::new(path))
+                .into_iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
         };
         assert_eq!(
-            paths(follow_chain(
-                &places,
-                Path::new(r"C:\work\reports\2026"),
-                false
-            )),
+            chain(r"C:\work\reports\2026", true, true, false),
             [r"C:\", r"C:\work", r"C:\work\reports"]
         );
         // The user folder is under This PC as well, and nearer.
         assert_eq!(
-            paths(follow_chain(
-                &places,
-                Path::new(r"C:\Users\me\Desktop\a"),
-                false
-            )),
+            chain(r"C:\Users\me\Desktop\a", true, true, false),
             [r"C:\Users\me", r"C:\Users\me\Desktop"]
         );
+        assert!(chain(r"C:\", true, true, false).is_empty(), "a root");
         assert!(
-            follow_chain(&places, Path::new(r"C:\"), false).is_empty(),
-            "a root"
+            chain(r"Z:\docs\a", true, false, false).is_empty(),
+            "network drives stay closed while Network is collapsed"
         );
-        assert!(
-            follow_chain(&places, Path::new(r"Z:\docs"), false).is_empty(),
-            "network drives are under Network"
+        assert_eq!(
+            chain(r"Z:\docs\a", false, true, false),
+            [r"Z:\", r"Z:\docs"],
+            "mapped network drive expands under Network even with This PC collapsed"
         );
         // With Network hidden they are listed under This PC, and the tree opens to them (#387).
         assert_eq!(
-            paths(follow_chain(&places, Path::new(r"Z:\docs\a"), true)),
+            chain(r"Z:\docs\a", true, false, true),
             [r"Z:\", r"Z:\docs"]
         );
-        assert!(follow_chain(&places, Path::new(r"\nas\docs\a"), false).is_empty());
+        // UNC share roots in settings lack a trailing backslash and Windows ignores letter case.
+        assert_eq!(
+            chain(r"\\nas\docs\a\b", false, true, false),
+            [r"\\nas\docs", r"\\nas\docs\a"]
+        );
+        assert_eq!(
+            chain(r"\\NAS\Docs\a\b", false, true, false),
+            [r"\\nas\docs", r"\\NAS\Docs\a"]
+        );
+        assert!(chain(r"\\nas\docs", false, true, false).is_empty());
+        assert!(chain(r"\\nas\docs\", false, true, false).is_empty());
+        // Saved remote locations under Network expand down from their root URL.
+        assert_eq!(
+            chain("sftp://u@h/srv/a/b", false, true, false),
+            ["sftp://u@h/srv", "sftp://u@h/srv/a"]
+        );
+        assert!(chain("sftp://u@h/srv", false, true, false).is_empty());
+        assert!(chain(r"\nas\docs\a", true, true, false).is_empty());
     }
 }

@@ -178,13 +178,13 @@ impl Sidebar {
         }
         let pins_end = items.len();
         // After the favorites are drawn: whether the current folder is one of them is known.
-        if !this_pc_collapsed && !this_pc_hidden {
+        let this_pc_open = !this_pc_collapsed && !this_pc_hidden;
+        let network_open = !network_collapsed && !network_hidden;
+        if this_pc_open || network_open {
             self.schedule_follow(current.as_ref(), &places, cx);
         }
-        if this_pc_hidden {
-            // Hidden (#323): no row of the current folder to scroll to.
-            self.here_row.set(None);
-        } else {
+        self.here_row.set(None);
+        if !this_pc_hidden {
             if !items.is_empty() {
                 items.push(section_rule(section_id(SidebarSection::ThisPc).0));
             }
@@ -209,6 +209,7 @@ impl Sidebar {
                 cx,
             );
         }
+        self.reveal_here();
         // Under the favorites, rows move with them: a row more or less in the list moves them all.
         if self.favorite_drag.rows.wanted() {
             let after: Vec<AnyElement> = items.drain(pins_end..).collect();

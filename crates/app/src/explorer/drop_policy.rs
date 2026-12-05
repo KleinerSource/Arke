@@ -1264,6 +1264,20 @@ mod tests {
                 takes(COPY, INTO, COPY_TO),
             ),
             (
+                "no key, within one share: move",
+                drag(Files, ROW)
+                    .on(Some(r"\\nas\share"))
+                    .to(DestKind::Unc, r"\\nas\share"),
+                takes(MOVE, INTO, MOVE_TO),
+            ),
+            (
+                "no key, to another share: copy",
+                drag(Files, ROW)
+                    .on(Some(r"\\nas\share"))
+                    .to(DestKind::Unc, r"\\nas\other"),
+                takes(COPY, INTO, COPY_TO),
+            ),
+            (
                 "no key, within one server: move",
                 drag(Files, ROW)
                     .on(Some("sftp://u@h"))

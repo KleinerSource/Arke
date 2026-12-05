@@ -221,9 +221,10 @@ fn mapped_drive(path: &Path) -> Option<PathBuf> {
     Some(unc)
 }
 
-/// `Z:\a\b` -> (`Z`, `a\b`).
+/// `Z:\a\b` or `\\?\Z:\a\b` -> (`Z`, `a\b`).
 fn drive_letter(path: &Path) -> Option<(char, &str)> {
     let s = path.to_str()?;
+    let s = s.strip_prefix(r"\\?\").unwrap_or(s);
     let letter = s.chars().next().filter(char::is_ascii_alphabetic)?;
     let rest = s.get(1..)?.strip_prefix(':')?;
     Some((letter, rest.trim_start_matches('\\')))
@@ -600,5 +601,14 @@ mod tests {
         let start = std::time::Instant::now();
         let _ = mapped_drive_label('Q');
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn drive_letter_parses_normal_and_verbatim_paths() {
+        assert_eq!(drive_letter(Path::new(r"Z:\a\b")), Some(('Z', r"a\b")));
+        assert_eq!(drive_letter(Path::new(r"\\?\Z:\a\b")), Some(('Z', r"a\b")));
+        assert_eq!(drive_letter(Path::new(r"Z:\")), Some(('Z', "")));
+        assert_eq!(drive_letter(Path::new(r"\\?\UNC\nas\share\a")), None);
+        assert_eq!(drive_letter(Path::new(r"\\nas\share\a")), None);
     }
 }
