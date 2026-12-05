@@ -81,8 +81,7 @@ impl Tree {
 
     /// Whether `path` is open in the tree under the favorites list (`favorite`) or under This PC.
     pub(crate) fn is_open(&self, path: &Path, favorite: bool) -> bool {
-        self.open_in(favorite)
-            .contains(&arke_core::path::key(path))
+        self.open_in(favorite).contains(&arke_core::path::key(path))
     }
 
     /// The subfolders listed for `path`: `None` if it was never listed, `Some(None)` while it is.
@@ -1303,10 +1302,7 @@ mod tests {
             "mapped network drive expands under Network even with This PC collapsed"
         );
         // With Network hidden they are listed under This PC, and the tree opens to them (#387).
-        assert_eq!(
-            chain(r"Z:\docs\a", true, false, true),
-            [r"Z:\", r"Z:\docs"]
-        );
+        assert_eq!(chain(r"Z:\docs\a", true, false, true), [r"Z:\", r"Z:\docs"]);
         // UNC share roots in settings lack a trailing backslash and Windows ignores letter case.
         assert_eq!(
             chain(r"\\nas\docs\a\b", false, true, false),

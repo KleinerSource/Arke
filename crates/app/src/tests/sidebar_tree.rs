@@ -397,9 +397,7 @@ fn the_tree_follows_a_unc_share_under_network(cx: &mut TestAppContext) {
     });
     open(&ws, cx, r"\\nas\av\movies\2026");
     settle(cx, "UNC share expands under Network", |cx| {
-        expanded(&ws, cx, r"\\nas\av")
-            && expanded(&ws, cx, r"\\nas\av\movies")
-            && shows(cx, "2026")
+        expanded(&ws, cx, r"\\nas\av") && expanded(&ws, cx, r"\\nas\av\movies") && shows(cx, "2026")
     });
     assert_eq!(marked(cx), ["2026"]);
 }

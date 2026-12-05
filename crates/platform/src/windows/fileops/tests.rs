@@ -1038,7 +1038,10 @@ fn the_sink_stops_before_overwriting_and_on_cancel() {
     }
     .into();
     // SAFETY: valid COM object created above.
-    assert_eq!(unsafe { dialog.GetOperationStatus() }.unwrap(), PDOPS_RUNNING);
+    assert_eq!(
+        unsafe { dialog.GetOperationStatus() }.unwrap(),
+        PDOPS_RUNNING
+    );
     let (mut elapsed, mut remaining) = (99u64, 99u64);
     // SAFETY: valid COM object and writable out pointers.
     unsafe { dialog.GetMilliseconds(&raw mut elapsed, &raw mut remaining) }.unwrap();
@@ -1114,14 +1117,8 @@ fn cancelling_stops_copy_and_removes_partial_target() {
         }
     });
     HIDE_PROGRESS.set(true);
-    let (res, _) = super::engine::perform_recorded(
-        &op,
-        None,
-        false,
-        Some(Arc::clone(&progress)),
-        None,
-        false,
-    );
+    let (res, _) =
+        super::engine::perform_recorded(&op, None, false, Some(Arc::clone(&progress)), None, false);
     HIDE_PROGRESS.set(false);
     done.store(true, Ordering::Relaxed);
     watcher.join().unwrap();

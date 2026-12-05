@@ -2465,10 +2465,7 @@ mod tests {
         let probe = |path: &Path| {
             let s = path.to_str()?;
             let rest = s.strip_prefix(r"\\?\").unwrap_or(s);
-            let tail = rest
-                .get(2..)
-                .unwrap_or_default()
-                .trim_start_matches('\\');
+            let tail = rest.get(2..).unwrap_or_default().trim_start_matches('\\');
             let join = |base: &str| {
                 if tail.is_empty() {
                     PathBuf::from(base)

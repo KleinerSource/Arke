@@ -476,9 +476,8 @@ pub(super) fn run(
 ) -> Result<OpOutcome, PlatformError> {
     let sink = tracking.map(|t| t.sink);
     let progress = tracking.and_then(|t| t.progress);
-    let cancelled = || {
-        progress.is_some_and(|p| p.cancel.load(std::sync::atomic::Ordering::Relaxed))
-    };
+    let cancelled =
+        || progress.is_some_and(|p| p.cancel.load(std::sync::atomic::Ordering::Relaxed));
     let _com = Com::init()?;
     let fo: IFileOperation = if elevate {
         // SAFETY: COM is initialized on this thread.
