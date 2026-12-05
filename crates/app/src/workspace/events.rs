@@ -199,6 +199,13 @@ impl Workspace {
                     self.split(tab_ix, path, window, cx);
                 }
             }
+            ExplorerEvent::SplitClicked { position, keyboard } => {
+                self.split_clicked(tab_ix, pane_ix, *position, *keyboard, window, cx);
+            }
+            ExplorerEvent::OpenInSplit(path) => self.open_in_split(path.clone(), window, cx),
+            ExplorerEvent::OpenInTwoPanes(left, right) => {
+                self.open_in_two_panes(left.clone(), right.clone(), window, cx);
+            }
             ExplorerEvent::Activated => self.activate_pane(tab_ix, pane_ix, window, cx),
             // The question is drawn over the pane that asks: its tab comes forward (#642).
             ExplorerEvent::ConflictAsked if tab_ix != self.active => {

@@ -121,6 +121,8 @@ pub(crate) enum MenuCommand {
     DropCancel,
     Open,
     OpenInNewTab,
+    OpenInSplit,
+    OpenInTwoPanes,
     ExtractToFolder,
     ExtractHere,
     Cut,
@@ -253,6 +255,7 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
     Some(match command {
         C::Open => Icon::Open,
         C::OpenInNewTab => Icon::TabOpen,
+        C::OpenInSplit | C::OpenInTwoPanes => Icon::Split,
         C::OpenInNewWindow | C::DropShortcut => Icon::External,
         C::Cut | C::DropMove | C::MoveToPeer => Icon::Cut,
         C::Copy | C::CopyAddress | C::DropCopy | C::CopyToPeer => Icon::Copy,

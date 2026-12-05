@@ -1109,9 +1109,13 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
         }
         side_menus::drawn(cx).expect("a menu opens")
     };
-    let open = ["sidebar.open_in_new_tab|menu.ctrl_click", "-"];
-    let with = |rows: &[&str]| {
-        let all: Vec<&str> = open
+    let open = [
+        "sidebar.open_in_new_tab|menu.ctrl_click",
+        "menu.open_in_split",
+        "-",
+    ];
+    let with = |head: &[&str], rows: &[&str]| {
+        let all: Vec<&str> = head
             .iter()
             .chain(rows)
             .chain(FOLDER_TAIL.iter())
@@ -1119,36 +1123,45 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
             .collect();
         drawn_rows(&all)
     };
-    let tile = with(&[
-        "sidebar.remove_favorite",
-        "sidebar.move_to_list",
-        "menu.rename",
-    ]);
+    let tile = with(
+        &open,
+        &[
+            "sidebar.remove_favorite",
+            "sidebar.move_to_list",
+            "menu.rename",
+        ],
+    );
     assert_eq!(menu(cx, "tile-slot-0"), tile, "a tile");
     assert_eq!(
         menu(cx, "pin-row-0"),
-        with(&[
-            "sidebar.remove_favorite",
-            "sidebar.move_to_tiles",
-            "menu.rename",
-        ]),
+        with(
+            &open,
+            &[
+                "sidebar.remove_favorite",
+                "sidebar.move_to_tiles",
+                "menu.rename",
+            ],
+        ),
         "a list row"
     );
     // A folder in the tree: under the favorite `C:\w` (see above).
     assert_eq!(
         menu(cx, "sidebar d"),
-        with(&["sidebar.add_favorite"]),
+        with(&open, &["sidebar.add_favorite"]),
         "a folder in the tree"
     );
     open_home(cx, false);
     refresh(cx);
     assert_eq!(
         menu(cx, "home-favorite a"),
-        with(&[
-            "sidebar.remove_favorite",
-            "home.move_to_sidebar_list",
-            "menu.rename",
-        ]),
+        with(
+            &["sidebar.open_in_new_tab|menu.ctrl_click", "-"],
+            &[
+                "sidebar.remove_favorite",
+                "home.move_to_sidebar_list",
+                "menu.rename",
+            ],
+        ),
         "a card on Home, which has no list below"
     );
 

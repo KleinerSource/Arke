@@ -88,6 +88,18 @@ impl Explorer {
                     });
                 }
             }
+            C::OpenInSplit => {
+                if let Some((path, true)) = targets.first().cloned() {
+                    cx.emit(ExplorerEvent::OpenInSplit(path));
+                }
+            }
+            C::OpenInTwoPanes => {
+                if targets.len() == 2 && targets.iter().all(|(_, dir)| *dir) {
+                    let left = targets[0].0.clone();
+                    let right = targets[1].0.clone();
+                    cx.emit(ExplorerEvent::OpenInTwoPanes(left, right));
+                }
+            }
             C::ExtractToFolder | C::ExtractHere => {
                 // Several selected: each in turn, in the order of the selection (#407).
                 for (path, dir) in &targets {

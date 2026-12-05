@@ -64,6 +64,7 @@ pub(super) use tree::place_default_name;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SidebarAction {
     OpenInNewTab(PathBuf),
+    OpenInSplit(PathBuf),
     TogglePin(PathBuf),
     /// Move a tile down to the pinned list.
     MoveToList(PathBuf),
@@ -93,6 +94,15 @@ pub(super) enum SidebarAction {
     Unsplit(usize),
     /// Close a split tab's active side (Ctrl+W).
     CloseSide(usize),
+    /// Merge this unsplit folder tab into the active tab's right pane.
+    SplitWithActive(usize),
+    /// Merge an existing folder tab into the active tab from the split button's picker.
+    MergeTabIntoActive {
+        from: usize,
+        path: Option<PathBuf>,
+    },
+    /// Split tab `usize` with its own current folder (chosen from the split button's picker).
+    SplitCurrent(usize),
     /// Windows "Map network drive" dialog.
     MapDrive,
     /// Windows "Disconnect network drive" dialog.

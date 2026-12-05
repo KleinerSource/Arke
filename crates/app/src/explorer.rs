@@ -496,6 +496,15 @@ pub(crate) enum ExplorerEvent {
     },
     /// Split or unsplit the current tab.
     ToggleSplit,
+    /// Toolbar split button was clicked: pick an open tab when others exist, or split directly.
+    SplitClicked {
+        position: gpui::Point<gpui::Pixels>,
+        keyboard: bool,
+    },
+    /// Open `path` in the right/other pane of the active tab.
+    OpenInSplit(PathBuf),
+    /// Open two folders directly as left and right panes of a new split tab.
+    OpenInTwoPanes(PathBuf, PathBuf),
     /// This pane was clicked (becomes the active side in dual pane).
     Activated,
     /// Dual pane: switch to the other side.

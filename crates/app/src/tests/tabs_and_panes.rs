@@ -337,3 +337,238 @@ fn ctrl_double_click_opens_a_folder_in_a_new_tab(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// Clicking the toolbar split button splits immediately when only one folder tab is open, and
+/// lets the user pick another open folder tab (merging it into the right pane with its history)
+/// or "Current folder" when more folder tabs exist.
+#[gpui::test]
+fn split_button_picks_an_open_tab_or_current_folder(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![dir("one"), dir("two"), dir("three")]);
+    fs.insert_many(r"C:\t\one", 1);
+    fs.insert_many(r"C:\t\two", 1);
+    fs.insert_many(r"C:\t\three", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\t\one");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\t\one"));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    super::screen::connect(cx);
+
+    // Only one folder tab: clicking Split splits immediately into two panes of the same folder.
+    super::screen::click(cx, "Split into two panes");
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            vec![vec![PathBuf::from(r"C:\t\one"), PathBuf::from(r"C:\t\one")]]
+        );
+    });
+    // Clicking it again unsplits back to one pane.
+    super::screen::click(cx, &t!("ctx.split_off"));
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            vec![vec![PathBuf::from(r"C:\t\one")]]
+        );
+    });
+
+    // Open a second folder tab (navigating from C:\t so it carries back history) and a Home tab.
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_tab(PathBuf::from(r"C:\t"), 1, true, window, cx);
+    });
+    let second = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &second, "load t", loaded(r"C:\t"));
+    second.update(cx, |e, cx| {
+        e.navigate(PathBuf::from(r"C:\t\two"), NavKind::New, cx);
+    });
+    wait_until(cx, &second, "load two", loaded(r"C:\t\two"));
+    open_home(cx, true);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("ctrl-1");
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.active), 0);
+
+    // With another folder tab open, clicking Split offers it and Current folder (never Home).
+    super::screen::click(cx, "Split into two panes");
+    assert_eq!(
+        super::side_menus::labels(cx),
+        Some(vec!["two".into(), t!("split.current_folder").into_owned()])
+    );
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.menu_details()),
+        Some(vec![r"C:\t".into(), String::new()])
+    );
+
+    // Picking "two" merges that tab into the right pane and keeps its history.
+    super::side_menus::pick(cx, "two");
+    ws.update(cx, |ws, cx| {
+        assert_eq!(ws.tab_views().count(), 2);
+        let panes = ws.pane_views();
+        assert_eq!(panes.len(), 2);
+        assert_eq!(
+            panes[0].read(cx).display_path(),
+            Some(Path::new(r"C:\t\one"))
+        );
+        assert_eq!(
+            panes[1].read(cx).display_path(),
+            Some(Path::new(r"C:\t\two"))
+        );
+        let back = panes[1]
+            .read(cx)
+            .history
+            .back_target()
+            .and_then(arke_core::Location::as_folder);
+        assert_eq!(back, Some(Path::new(r"C:\t")));
+    });
+
+    // Unsplit (leaving C:\t\two), open C:\t\three, then test picking "Current folder".
+    cx.update(|window, cx| {
+        let view = ws.read(cx).pane_views()[0].clone();
+        view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+        window.refresh();
+    });
+    cx.run_until_parked();
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_tab(PathBuf::from(r"C:\t\three"), 1, true, window, cx);
+    });
+    let third = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &third, "load three", loaded(r"C:\t\three"));
+    cx.simulate_keystrokes("ctrl-1");
+    cx.run_until_parked();
+    super::screen::click(cx, "Split into two panes");
+    super::side_menus::pick(cx, &t!("split.current_folder"));
+    ws.update(cx, |ws, cx| {
+        assert_eq!(ws.tab_views().count(), 3);
+        let panes = ws.pane_views();
+        assert_eq!(panes.len(), 2);
+        assert_eq!(
+            panes[0].read(cx).display_path(),
+            Some(Path::new(r"C:\t\one"))
+        );
+        assert_eq!(
+            panes[1].read(cx).display_path(),
+            Some(Path::new(r"C:\t\one"))
+        );
+    });
+}
+
+/// Tab menu pairs an inactive folder tab with the active tab, a single folder's menu opens in the
+/// right/other pane, and selecting two folders offers "Open in two panes".
+#[gpui::test]
+fn tab_menu_and_folder_menus_open_dual_panes(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![dir("one"), dir("two"), dir("three")]);
+    fs.insert_many(r"C:\t\one", 1);
+    fs.insert_many(r"C:\t\two", 1);
+    fs.insert_many(r"C:\t\three", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
+    let root_view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &root_view, "load", loaded(r"C:\t"));
+
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_tab(PathBuf::from(r"C:\t\one"), 1, false, window, cx);
+    });
+    cx.run_until_parked();
+
+    // Tab menu on the active tab hides "Open side by side"; an inactive folder tab offers it.
+    let side_by_side = t!("sidebar.split_with_active").into_owned();
+    assert!(!super::side_menus::tab_menu_labels(cx, 0).contains(&side_by_side));
+    assert!(super::side_menus::tab_menu_labels(cx, 1).contains(&side_by_side));
+    super::side_menus::pick(cx, &side_by_side);
+    ws.update(cx, |ws, cx| {
+        assert_eq!(ws.tab_views().count(), 1);
+        let panes = ws.pane_views();
+        assert_eq!(panes.len(), 2);
+        assert_eq!(panes[0].read(cx).display_path(), Some(Path::new(r"C:\t")));
+        assert_eq!(
+            panes[1].read(cx).display_path(),
+            Some(Path::new(r"C:\t\one"))
+        );
+    });
+
+    // Unsplit back to C:\t, then open "two" in split pane from the file list context menu.
+    root_view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+
+    right_click(&root_view, cx, Some(1));
+    assert!(
+        menu_labels(&root_view, cx)
+            .unwrap()
+            .contains(&t!("menu.open_in_split").into_owned())
+    );
+    run_command(&root_view, cx, MenuCommand::OpenInSplit);
+    ws.update(cx, |ws, cx| {
+        let panes = ws.pane_views();
+        assert_eq!(panes.len(), 2);
+        assert_eq!(panes[0].read(cx).display_path(), Some(Path::new(r"C:\t")));
+        assert_eq!(
+            panes[1].read(cx).display_path(),
+            Some(Path::new(r"C:\t\two"))
+        );
+    });
+
+    // Already split: clicking from left pane labels it "Open in other pane" and replaces right.
+    cx.simulate_keystrokes("shift-tab");
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    right_click(&root_view, cx, Some(2));
+    assert!(
+        menu_labels(&root_view, cx)
+            .unwrap()
+            .contains(&t!("menu.open_in_other_pane").into_owned())
+    );
+    run_command(&root_view, cx, MenuCommand::OpenInSplit);
+    ws.update(cx, |ws, cx| {
+        let panes = ws.pane_views();
+        assert_eq!(panes.len(), 2);
+        assert_eq!(panes[0].read(cx).display_path(), Some(Path::new(r"C:\t")));
+        assert_eq!(
+            panes[1].read(cx).display_path(),
+            Some(Path::new(r"C:\t\three"))
+        );
+    });
+
+    // Unsplit back to C:\t, select two folders ("one", "two"), and open them directly in two panes.
+    root_view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("home shift-down");
+    right_click(&root_view, cx, Some(0));
+    assert!(
+        menu_labels(&root_view, cx)
+            .unwrap()
+            .contains(&t!("menu.open_in_two_panes").into_owned())
+    );
+    run_command(&root_view, cx, MenuCommand::OpenInTwoPanes);
+    ws.update(cx, |ws, cx| {
+        assert_eq!(ws.tab_views().count(), 2);
+        assert_eq!(ws.active, 1);
+        let panes = ws.pane_views();
+        assert_eq!(panes.len(), 2);
+        assert_eq!(
+            panes[0].read(cx).display_path(),
+            Some(Path::new(r"C:\t\one"))
+        );
+        assert_eq!(
+            panes[1].read(cx).display_path(),
+            Some(Path::new(r"C:\t\two"))
+        );
+    });
+
+    // Path bar / sidebar folder menu also opens in split pane.
+    let left_new = ws.update(cx, |ws, _| ws.pane_views()[0].clone());
+    left_new.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    cx.run_until_parked();
+    super::side_menus::right_click(cx, "crumb-0");
+    super::side_menus::pick(cx, &t!("menu.open_in_split"));
+    ws.update(cx, |ws, cx| {
+        let panes = ws.pane_views();
+        assert_eq!(panes.len(), 2);
+        assert_eq!(
+            panes[0].read(cx).display_path(),
+            Some(Path::new(r"C:\t\one"))
+        );
+        assert_eq!(panes[1].read(cx).display_path(), Some(Path::new(r"C:\")));
+    });
+}

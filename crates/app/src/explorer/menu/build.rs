@@ -553,6 +553,15 @@ impl Explorer {
                 Some("Ctrl+Enter"),
                 C::OpenInNewTab,
             ));
+            entries.push(item(
+                if self.pane.split {
+                    t!("menu.open_in_other_pane")
+                } else {
+                    t!("menu.open_in_split")
+                },
+                None,
+                C::OpenInSplit,
+            ));
             entries.push(MenuEntry::Separator);
             if new_in {
                 entries.push(Self::new_submenu(vec![
@@ -593,6 +602,11 @@ impl Explorer {
                 None,
                 C::OpenTerminal,
             ));
+        }
+        if targets.len() == 2 && targets.iter().all(|(_, dir)| *dir) {
+            let entry = item(t!("menu.open_in_two_panes"), None, C::OpenInTwoPanes);
+            entries.push(entry);
+            entries.push(MenuEntry::Separator);
         }
         let name = path
             .file_name()

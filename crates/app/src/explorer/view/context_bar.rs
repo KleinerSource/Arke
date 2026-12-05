@@ -273,7 +273,16 @@ impl Explorer {
             .child(preview_button(self.display.preview_pane, cx))
             .child(split_button(
                 self.pane.split,
-                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ExplorerEvent::ToggleSplit)),
+                cx.listener(|_, e: &ClickEvent, window, cx| {
+                    let keyboard = e.is_keyboard();
+                    let position = if keyboard || e.position() == gpui::Point::default() {
+                        let size = window.viewport_size();
+                        gpui::point(size.width - theme::s_32(), theme::h_bar() * 2.)
+                    } else {
+                        e.position()
+                    };
+                    cx.emit(ExplorerEvent::SplitClicked { position, keyboard });
+                }),
             ))
     }
 

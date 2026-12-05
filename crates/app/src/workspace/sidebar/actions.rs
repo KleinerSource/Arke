@@ -164,6 +164,7 @@ impl Workspace {
                 let at = self.tabs.len();
                 self.open_folder_tab(path, at, true, window, cx);
             }
+            SidebarAction::OpenInSplit(path) => self.open_in_split(path, window, cx),
             SidebarAction::TogglePin(path) => {
                 let places = Arc::clone(&self.active_view().read(cx).places);
                 let mut went = None;
@@ -219,6 +220,20 @@ impl Workspace {
                 self.unsplit(ix, keep, window, cx);
             }
             SidebarAction::CloseSide(ix) => self.close_side(ix, window, cx),
+            SidebarAction::SplitWithActive(ix)
+            | SidebarAction::MergeTabIntoActive { from: ix, .. } => {
+                self.merge_tabs(ix, self.active, window, cx);
+            }
+            SidebarAction::SplitCurrent(ix) => {
+                if let Some(tab) = self.tabs.get(ix) {
+                    let path = tab
+                        .view()
+                        .read(cx)
+                        .display_path()
+                        .map_or_else(super::super::home, Path::to_path_buf);
+                    self.split(ix, path, window, cx);
+                }
+            }
             SidebarAction::MapDrive => {
                 // Free drive letters (D to Z), derived from the drives already listed instead of asking the system.
                 let used: Vec<char> = self

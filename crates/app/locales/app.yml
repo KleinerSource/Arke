@@ -4426,6 +4426,30 @@ menu.open_in_new_tab:
   es: Abrir en pestaña nueva
   pt-BR: Abrir em nova guia
   ja: 新しいタブで開く
+menu.open_in_split:
+  en: Open in split pane
+  zh-TW: 在右側窗格中開啟
+  zh-CN: 在右侧窗格中打开
+  de: In geteiltem Bereich öffnen
+  es: Abrir en panel dividido
+  pt-BR: Abrir no painel dividido
+  ja: 分割ペインで開く
+menu.open_in_other_pane:
+  en: Open in other pane
+  zh-TW: 在另一個窗格中開啟
+  zh-CN: 在另一窗格中打开
+  de: Im anderen Bereich öffnen
+  es: Abrir en el otro panel
+  pt-BR: Abrir no outro painel
+  ja: もう一方のペインで開く
+menu.open_in_two_panes:
+  en: Open in two panes
+  zh-TW: 以雙窗格開啟
+  zh-CN: 在双窗格中打开
+  de: In zwei Bereichen öffnen
+  es: Abrir en dos paneles
+  pt-BR: Abrir em dois painéis
+  ja: 2 つのペインで開く
 menu.ctrl_click:
   en: Ctrl+click
   zh-TW: Ctrl+按一下
@@ -7170,6 +7194,14 @@ split.drop_here:
   es: Suelte para abrir “%{name}” en paralelo
   pt-BR: Solte para abrir “%{name}” lado a lado
   ja: ドロップして「%{name}」を並べて開く
+split.current_folder:
+  en: Current folder
+  zh-TW: 目前資料夾
+  zh-CN: 当前文件夹
+  de: Aktueller Ordner
+  es: Carpeta actual
+  pt-BR: Pasta atual
+  ja: 現在のフォルダー
 
 # ─── Sidebar：釘選、最愛、右鍵選單
 sidebar.favorites:
@@ -7508,6 +7540,14 @@ sidebar.unsplit:
   es: Volver a un panel
   pt-BR: Voltar a um painel
   ja: 1 つのペインに戻す
+sidebar.split_with_active:
+  en: Open side by side
+  zh-TW: 與目前分頁並排開啟
+  zh-CN: 与当前标签页并排打开
+  de: Nebeneinander öffnen
+  es: Abrir lado a lado
+  pt-BR: Abrir lado a lado
+  ja: 並べて開く
 
 # ─── Density
 density.compact:

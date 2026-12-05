@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use arke_core::NavKind;
 use gpui::{AnyElement, Context, MouseDownEvent, MouseMoveEvent, Window, div, prelude::*, px};
 use rust_i18n::t;
 
@@ -18,6 +19,23 @@ fn pane_min() -> gpui::Pixels {
 }
 
 impl Workspace {
+    /// Whether `ix` is an unsplit tab showing a folder (not a page such as Home or Settings).
+    pub(super) fn is_folder_tab(&self, ix: usize) -> bool {
+        self.tabs.get(ix).is_some_and(|t| {
+            !t.is_split() && self.page_title(t.panes[0].view.entity_id()).is_none()
+        })
+    }
+
+    /// Whether tab `from` can be merged into tab `into` as the right pane of a split.
+    pub(super) fn can_merge_tabs(&self, from: usize, into: usize) -> bool {
+        from != into && self.is_folder_tab(from) && self.is_folder_tab(into)
+    }
+
+    /// Whether the active tab can open a folder in its right or other pane.
+    pub(super) fn can_open_in_split(&self) -> bool {
+        self.tabs.get(self.active).is_some_and(Tab::is_split) || self.is_folder_tab(self.active)
+    }
+
     /// Splits a tab into two panes, opening `path` on the right as the active side.
     pub(crate) fn split(
         &mut self,
@@ -41,6 +59,93 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Opens `path` in the active tab's right pane, or in its other pane when already split.
+    pub(super) fn open_in_split(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_ix = self.active;
+        if self.tabs.get(tab_ix).is_some_and(Tab::is_split) {
+            let other = 1 - self.tabs[tab_ix].active_pane.min(1);
+            let view = self.tabs[tab_ix].panes[other].view.clone();
+            self.hide_pages_of(&view, window, cx);
+            view.update(cx, |e, cx| e.navigate(path, NavKind::New, cx));
+            self.activate_pane(tab_ix, other, window, cx);
+        } else if self.is_folder_tab(tab_ix) {
+            self.split(tab_ix, path, window, cx);
+        } else {
+            let at = self.tabs.len();
+            self.open_folder_tab(path, at, true, window, cx);
+        }
+    }
+
+    /// Opens two folders directly as the left and right panes of a new split tab.
+    pub(super) fn open_in_two_panes(
+        &mut self,
+        left: PathBuf,
+        right: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = (self.active + 1).clamp(self.pinned_count(), self.tabs.len());
+        let ix = self.insert_tab(left, at, true, window, cx);
+        self.split(ix, right, window, cx);
+    }
+
+    /// Splits when no other folder tab is open, unsplits when already split, or opens a menu
+    /// listing other open folder tabs to pair alongside the active tab.
+    pub(super) fn split_clicked(
+        &mut self,
+        tab_ix: usize,
+        pane_ix: usize,
+        position: gpui::Point<gpui::Pixels>,
+        keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.get(tab_ix) else {
+            return;
+        };
+        if tab.is_split() {
+            self.unsplit(tab_ix, pane_ix, window, cx);
+            return;
+        }
+        let mut items: Vec<(gpui::SharedString, super::sidebar::SidebarAction)> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|&(ix, _)| self.can_merge_tabs(ix, tab_ix))
+            .map(|(ix, other)| {
+                let view = other.view().read(cx);
+                let title = view.tab_title();
+                let path = view.display_path().map(Path::to_path_buf);
+                (
+                    title,
+                    super::sidebar::SidebarAction::MergeTabIntoActive { from: ix, path },
+                )
+            })
+            .collect();
+        if items.is_empty() {
+            let path = tab
+                .view()
+                .read(cx)
+                .display_path()
+                .map_or_else(super::home, Path::to_path_buf);
+            self.split(tab_ix, path, window, cx);
+            return;
+        }
+        items.push((
+            t!("split.current_folder").to_string().into(),
+            super::sidebar::SidebarAction::SplitCurrent(tab_ix),
+        ));
+        self.open_sidebar_menu(position, items, cx);
+        if keyboard {
+            self.show_menu_cues();
+        }
+    }
+
     /// Unsplits, keeping `keep` and closing the other side, as closing a tab does: Ctrl+Shift+T
     /// brings it back as a tab of its own. Splitting and unsplitting over and over doesn't pile
     /// up tabs (#796).
@@ -57,24 +162,23 @@ impl Workspace {
         self.close_pane(tab_ix, 1 - keep.min(1), window, cx);
     }
 
-    /// Drops tab `from` on the right half of the content area: merges it with tab `into` as a split, `from` on the right.
-    fn merge_tabs(
+    /// Merges tab `from` into tab `into` as a split, `from` on the right.
+    pub(super) fn merge_tabs(
         &mut self,
         from: usize,
         into: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if from == into
-            || from >= self.tabs.len()
-            || into >= self.tabs.len()
-            || self.tabs[from].is_split()
-            || self.tabs[into].is_split()
-        {
+        if !self.can_merge_tabs(from, into) {
             return;
         }
         let moved = self.tabs.remove(from);
         let into = if from < into { into - 1 } else { into };
+        if let Some(right) = moved.panes.first() {
+            self.split_cue.0 = Some(right.view.entity_id());
+            self.split_cue.1.fire();
+        }
         self.tabs[into].synced = false;
         let tab = &mut self.tabs[into];
         tab.panes.extend(moved.panes);
@@ -274,10 +378,7 @@ impl Workspace {
     pub(super) fn render_split_drop_zone(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let from = self.tab_drag.tab?;
         let into = self.active;
-        if from == into
-            || self.tabs.get(from).is_none_or(Tab::is_split)
-            || self.tabs[into].is_split()
-        {
+        if !self.can_merge_tabs(from, into) {
             return None;
         }
         let title = self.tabs[from].view().read(cx).tab_title();

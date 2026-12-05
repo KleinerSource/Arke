@@ -68,7 +68,10 @@ const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::CloseSide(_) => Icon::Close,
         A::DuplicateTab(_) => Icon::TabNew,
         A::ReopenClosedTab => Icon::Restore,
-        A::Unsplit(_) => Icon::Split,
+        A::Unsplit(_) | A::OpenInSplit(_) | A::SplitWithActive(_) | A::SplitCurrent(_) => {
+            Icon::Split
+        }
+        A::MergeTabIntoActive { .. } => Icon::Folder,
         A::ShelfToHere { is_move: false } => Icon::Copy,
         A::ShelfToHere { is_move: true } => Icon::Cut,
         A::WindowMinimize => Icon::WinMin,
@@ -125,6 +128,10 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::WindowClose => "win_close",
         A::OpenSettings => "settings",
         A::MapDrive
+        | A::OpenInSplit(_)
+        | A::SplitWithActive(_)
+        | A::MergeTabIntoActive { .. }
+        | A::SplitCurrent(_)
         | A::SetSidebarPeek(_)
         | A::HideSection(_)
         | A::ShowSection(..)
@@ -162,6 +169,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
     use SidebarAction as A;
     match action {
         A::OpenInNewTab(_)
+        | A::OpenInSplit(_)
         | A::OpenRecycleInNewTab
         | A::OpenFile(_)
         | A::RevealFile(_)
@@ -184,7 +192,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::OpenTerminal(_) | A::OpenInExplorer(_) | A::CopyPath(_) | A::Properties(..) => 3,
         A::TogglePinTab(_) | A::DuplicateTab(_) => 4,
         A::CloseTab(_) | A::CloseOtherTabs(_) | A::CloseAllTabs | A::ReopenClosedTab => 5,
-        A::Unsplit(_) | A::CloseSide(_) => 6,
+        A::Unsplit(_) | A::CloseSide(_) | A::SplitWithActive(_) => 6,
         A::WindowMinimize | A::WindowMaximize | A::WindowRestore | A::WindowClose => 7,
         A::OpenSettings => 8,
         A::ShelfToHere { .. } => 9,
@@ -195,6 +203,8 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         A::ToggleFollow(_) => 14,
         // A heading's own Hide, kept apart from the sections list under it (#465).
         A::HideSection(_) => 15,
+        A::MergeTabIntoActive { .. } => 16,
+        A::SplitCurrent(_) => 17,
     }
 }
 
@@ -252,6 +262,10 @@ fn menu_detail(action: &SidebarAction) -> Option<SharedString> {
             .as_folder()
             .and_then(arke_core::path::parent)
             .map(|p| p.display().to_string().into()),
+        SidebarAction::MergeTabIntoActive { path, .. } => path
+            .as_deref()
+            .and_then(arke_core::path::parent)
+            .map(|p| p.display().to_string().into()),
         _ => None,
     }
 }
@@ -288,6 +302,14 @@ impl Workspace {
             t!("sidebar.open_in_new_tab"),
             SidebarAction::OpenInNewTab(place.clone()),
         )];
+        if self.can_open_in_split() {
+            let label = if self.tabs[self.active].is_split() {
+                t!("menu.open_in_other_pane")
+            } else {
+                t!("menu.open_in_split")
+            };
+            items.push(row(label, SidebarAction::OpenInSplit(place.clone())));
+        }
 
         // Favorites. "Add" and "Remove" take the same row, so it stays put either way.
         items.push(row(
@@ -862,7 +884,9 @@ impl Workspace {
             let action = action.clone();
             let folder = matches!(
                 action,
-                SidebarAction::HistoryJump { .. } | SidebarAction::TimelineStep { .. }
+                SidebarAction::HistoryJump { .. }
+                    | SidebarAction::TimelineStep { .. }
+                    | SidebarAction::MergeTabIntoActive { .. }
             );
             // Where a history folder is, so two folders of the same name tell apart.
             let detail = menu_detail(&action);
@@ -1106,6 +1130,11 @@ impl Workspace {
             items.push((
                 t!("sidebar.close_side").to_string().into(),
                 SidebarAction::CloseSide(ix),
+            ));
+        } else if self.can_merge_tabs(ix, self.active) {
+            items.push((
+                t!("sidebar.split_with_active").to_string().into(),
+                SidebarAction::SplitWithActive(ix),
             ));
         }
         items
