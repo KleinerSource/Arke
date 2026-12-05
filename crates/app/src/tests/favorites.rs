@@ -1173,7 +1173,15 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
-    assert_eq!(side_menus::drawn(cx), Some(tile));
+    let tile_on_home = with(
+        &["sidebar.open_in_new_tab|menu.ctrl_click", "-"],
+        &[
+            "sidebar.remove_favorite",
+            "sidebar.move_to_list",
+            "menu.rename",
+        ],
+    );
+    assert_eq!(side_menus::drawn(cx), Some(tile_on_home));
 }
 
 /// The tab menu shows its keys on the right, as the file list's menu does, instead of in the

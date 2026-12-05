@@ -495,6 +495,7 @@ pub(crate) enum ExplorerEvent {
         kind: ops::NewItem,
     },
     /// Split or unsplit the current tab.
+    #[cfg(test)]
     ToggleSplit,
     /// Toolbar split button was clicked: pick an open tab when others exist, or split directly.
     SplitClicked {

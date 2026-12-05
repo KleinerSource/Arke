@@ -95,6 +95,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
     use SidebarAction as A;
     Some(match action {
         A::OpenInNewTab(_) | A::OpenRecycleInNewTab => "open_tab",
+        A::OpenInSplit(_) => "side_open_split",
         // "Add" and "Remove" are one row with two texts, and each has its own letter.
         A::TogglePin(_) if label != t!("sidebar.remove_favorite") => "fav_add",
         A::TogglePin(_) | A::SetRecyclePinned(false) => "fav_remove",
@@ -121,6 +122,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::CloseAllTabs => "close_all",
         A::ReopenClosedTab => "reopen_tab",
         A::Unsplit(_) => "unsplit",
+        A::SplitWithActive(_) => "split_with_active",
         A::CloseSide(_) => "close_side",
         A::WindowMinimize => "win_min",
         A::WindowMaximize => "win_max",
@@ -128,8 +130,6 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::WindowClose => "win_close",
         A::OpenSettings => "settings",
         A::MapDrive
-        | A::OpenInSplit(_)
-        | A::SplitWithActive(_)
         | A::MergeTabIntoActive { .. }
         | A::SplitCurrent(_)
         | A::SetSidebarPeek(_)

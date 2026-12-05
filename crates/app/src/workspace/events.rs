@@ -188,6 +188,7 @@ impl Workspace {
                 self.active_view()
                     .update(cx, |e, cx| e.create_on_arrival(kind, dir, cx));
             }
+            #[cfg(test)]
             ExplorerEvent::ToggleSplit => {
                 if self.tabs[tab_ix].is_split() {
                     self.unsplit(tab_ix, pane_ix, window, cx);

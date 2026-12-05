@@ -554,11 +554,14 @@ impl Explorer {
                 C::OpenInNewTab,
             ));
             entries.push(item(
-                if self.pane.split {
-                    t!("menu.open_in_other_pane")
-                } else {
-                    t!("menu.open_in_split")
-                },
+                lab(
+                    "open_split",
+                    if self.pane.split {
+                        t!("menu.open_in_other_pane")
+                    } else {
+                        t!("menu.open_in_split")
+                    },
+                ),
                 None,
                 C::OpenInSplit,
             ));
@@ -604,7 +607,11 @@ impl Explorer {
             ));
         }
         if targets.len() == 2 && targets.iter().all(|(_, dir)| *dir) {
-            let entry = item(t!("menu.open_in_two_panes"), None, C::OpenInTwoPanes);
+            let entry = item(
+                lab("open_two_panes", t!("menu.open_in_two_panes")),
+                None,
+                C::OpenInTwoPanes,
+            );
             entries.push(entry);
             entries.push(MenuEntry::Separator);
         }

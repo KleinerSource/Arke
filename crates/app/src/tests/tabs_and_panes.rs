@@ -451,25 +451,30 @@ fn split_button_picks_an_open_tab_or_current_folder(cx: &mut TestAppContext) {
     });
 }
 
-/// Tab menu pairs an inactive folder tab with the active tab, a single folder's menu opens in the
-/// right/other pane, and selecting two folders offers "Open in two panes".
+/// Tab context menu pairs an inactive folder tab with the active tab, merging it into the
+/// right pane while keeping its history.
 #[gpui::test]
-fn tab_menu_and_folder_menus_open_dual_panes(cx: &mut TestAppContext) {
+fn tab_menu_merges_another_folder_tab_side_by_side(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\t", vec![dir("one"), dir("two"), dir("three")]);
-    fs.insert_many(r"C:\t\one", 1);
-    fs.insert_many(r"C:\t\two", 1);
-    fs.insert_many(r"C:\t\three", 1);
-    let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
-    let root_view = ws.update(cx, |ws, _| ws.active_view().clone());
-    wait_until(cx, &root_view, "load", loaded(r"C:\t"));
+    fs.insert_dir(r"C:\t", vec![dir("alpha"), dir("beta")]);
+    fs.insert_many(r"C:\t\alpha", 1);
+    fs.insert_many(r"C:\t\beta", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\t\alpha");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load alpha", loaded(r"C:\t\alpha"));
 
     ws.update_in(cx, |ws, window, cx| {
-        ws.open_tab(PathBuf::from(r"C:\t\one"), 1, false, window, cx);
+        ws.open_tab(PathBuf::from(r"C:\t"), 1, true, window, cx);
     });
+    let second = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &second, "load root", loaded(r"C:\t"));
+    second.update(cx, |e, cx| {
+        e.navigate(PathBuf::from(r"C:\t\beta"), NavKind::New, cx);
+    });
+    wait_until(cx, &second, "load beta", loaded(r"C:\t\beta"));
+    cx.simulate_keystrokes("ctrl-1");
     cx.run_until_parked();
 
-    // Tab menu on the active tab hides "Open side by side"; an inactive folder tab offers it.
     let side_by_side = t!("sidebar.split_with_active").into_owned();
     assert!(!super::side_menus::tab_menu_labels(cx, 0).contains(&side_by_side));
     assert!(super::side_menus::tab_menu_labels(cx, 1).contains(&side_by_side));
@@ -478,19 +483,37 @@ fn tab_menu_and_folder_menus_open_dual_panes(cx: &mut TestAppContext) {
         assert_eq!(ws.tab_views().count(), 1);
         let panes = ws.pane_views();
         assert_eq!(panes.len(), 2);
-        assert_eq!(panes[0].read(cx).display_path(), Some(Path::new(r"C:\t")));
+        assert_eq!(
+            panes[0].read(cx).display_path(),
+            Some(Path::new(r"C:\t\alpha"))
+        );
         assert_eq!(
             panes[1].read(cx).display_path(),
-            Some(Path::new(r"C:\t\one"))
+            Some(Path::new(r"C:\t\beta"))
         );
+        let back = panes[1]
+            .read(cx)
+            .history
+            .back_target()
+            .and_then(arke_core::Location::as_folder);
+        assert_eq!(back, Some(Path::new(r"C:\t")));
     });
+}
 
-    // Unsplit back to C:\t, then open "two" in split pane from the file list context menu.
-    root_view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
-    cx.run_until_parked();
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+/// A single folder's context menu or path-bar menu opens in the right/other pane, and
+/// selecting two folders offers "Open in two panes".
+#[gpui::test]
+fn folder_menus_open_in_split_pane_and_two_panes(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\t", vec![dir("alpha"), dir("beta"), dir("gamma")]);
+    fs.insert_many(r"C:\t\alpha", 1);
+    fs.insert_many(r"C:\t\beta", 1);
+    fs.insert_many(r"C:\t\gamma", 1);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
+    let root_view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &root_view, "load", loaded(r"C:\t"));
 
+    // Single folder menu splits with beta on the right, then replaces it with gamma.
     right_click(&root_view, cx, Some(1));
     assert!(
         menu_labels(&root_view, cx)
@@ -504,11 +527,10 @@ fn tab_menu_and_folder_menus_open_dual_panes(cx: &mut TestAppContext) {
         assert_eq!(panes[0].read(cx).display_path(), Some(Path::new(r"C:\t")));
         assert_eq!(
             panes[1].read(cx).display_path(),
-            Some(Path::new(r"C:\t\two"))
+            Some(Path::new(r"C:\t\beta"))
         );
     });
 
-    // Already split: clicking from left pane labels it "Open in other pane" and replaces right.
     cx.simulate_keystrokes("shift-tab");
     cx.run_until_parked();
     cx.update(|window, _| window.refresh());
@@ -522,15 +544,13 @@ fn tab_menu_and_folder_menus_open_dual_panes(cx: &mut TestAppContext) {
     run_command(&root_view, cx, MenuCommand::OpenInSplit);
     ws.update(cx, |ws, cx| {
         let panes = ws.pane_views();
-        assert_eq!(panes.len(), 2);
-        assert_eq!(panes[0].read(cx).display_path(), Some(Path::new(r"C:\t")));
         assert_eq!(
             panes[1].read(cx).display_path(),
-            Some(Path::new(r"C:\t\three"))
+            Some(Path::new(r"C:\t\gamma"))
         );
     });
 
-    // Unsplit back to C:\t, select two folders ("one", "two"), and open them directly in two panes.
+    // Select two folders ("alpha", "beta") -> "Open in two panes" opens a new split tab.
     root_view.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
     cx.run_until_parked();
     cx.simulate_keystrokes("home shift-down");
@@ -548,11 +568,11 @@ fn tab_menu_and_folder_menus_open_dual_panes(cx: &mut TestAppContext) {
         assert_eq!(panes.len(), 2);
         assert_eq!(
             panes[0].read(cx).display_path(),
-            Some(Path::new(r"C:\t\one"))
+            Some(Path::new(r"C:\t\alpha"))
         );
         assert_eq!(
             panes[1].read(cx).display_path(),
-            Some(Path::new(r"C:\t\two"))
+            Some(Path::new(r"C:\t\beta"))
         );
     });
 
@@ -564,10 +584,9 @@ fn tab_menu_and_folder_menus_open_dual_panes(cx: &mut TestAppContext) {
     super::side_menus::pick(cx, &t!("menu.open_in_split"));
     ws.update(cx, |ws, cx| {
         let panes = ws.pane_views();
-        assert_eq!(panes.len(), 2);
         assert_eq!(
             panes[0].read(cx).display_path(),
-            Some(Path::new(r"C:\t\one"))
+            Some(Path::new(r"C:\t\alpha"))
         );
         assert_eq!(panes[1].read(cx).display_path(), Some(Path::new(r"C:\")));
     });

@@ -241,15 +241,20 @@ mod access_tests {
     const MENUS: &[(&str, &str)] = &[
         (
             "folder",
-            "open open_tab new search_folder fav_add terminal compress move_new new_window shelf \
-         copy_path reveal props more new_folder cut copy rename delete copy_rel link keep \
-         free",
+            "open open_tab open_split new search_folder fav_add terminal compress move_new \
+         new_window shelf copy_path reveal props more new_folder cut copy rename delete \
+         copy_rel link keep free",
         ),
         (
             "folder_rm",
-            "open open_tab new search_folder fav_remove terminal compress move_new new_window \
-         shelf copy_path reveal props more new_folder cut copy rename delete copy_rel link \
-         keep free",
+            "open open_tab open_split new search_folder fav_remove terminal compress move_new \
+         new_window shelf copy_path reveal props more new_folder cut copy rename delete \
+         copy_rel link keep free",
+        ),
+        (
+            "two_folders",
+            "open open_two_panes compress move_new shelf copy_path reveal props more cut copy \
+         rename delete copy_rel keep free",
         ),
         (
             "file_archive",
@@ -309,24 +314,24 @@ mod access_tests {
         // The sidebar's, Home's and the tab strip's menus (#795).
         (
             "side_folder",
-            "open_tab fav_add move_list move_tiles rename disconnect eject format cleanup \
-         search_net forget secure terminal open_explorer copy_path props",
+            "open_tab side_open_split fav_add move_list move_tiles rename disconnect eject format \
+         cleanup search_net forget secure terminal open_explorer copy_path props",
         ),
         (
             "side_folder_rm",
-            "open_tab fav_remove move_list move_tiles rename disconnect eject format cleanup \
-         search_net forget secure terminal open_explorer copy_path props",
+            "open_tab side_open_split fav_remove move_list move_tiles rename disconnect eject \
+         format cleanup search_net forget secure terminal open_explorer copy_path props",
         ),
         ("side_file", "open file_location copy_path props"),
         (
             "side_tab",
-            "pin_tab dup_tab fav_add close_tab close_others close_all reopen_tab unsplit \
-         close_side",
+            "pin_tab dup_tab fav_add close_tab close_others close_all reopen_tab \
+         split_with_active unsplit close_side",
         ),
         (
             "side_tab_rm",
-            "pin_tab dup_tab fav_remove close_tab close_others close_all reopen_tab unsplit \
-         close_side",
+            "pin_tab dup_tab fav_remove close_tab close_others close_all reopen_tab \
+         split_with_active unsplit close_side",
         ),
         (
             "side_window",
@@ -336,7 +341,9 @@ mod access_tests {
     ];
 
     /// The `access.*` key of each row and the `menu.*`-style key of the label it comes with.
-    const LABELS: &str = "open=menu.open open_tab=menu.open_in_new_tab new=menu.new new_folder=menu.new_folder \
+    const LABELS: &str = "open=menu.open open_tab=menu.open_in_new_tab open_split=menu.open_in_split \
+         side_open_split=menu.open_in_split open_two_panes=menu.open_in_two_panes \
+         new=menu.new new_folder=menu.new_folder \
          new_text=menu.new_text_file new_file_in=menu.new_file_in \
          new_folder_in=menu.new_folder_in search_folder=menu.search_in_folder \
          fav_add=sidebar.add_favorite fav_remove=sidebar.remove_favorite \
@@ -363,7 +370,8 @@ mod access_tests {
          forget=sidebar.forget_share secure=sidebar.require_secure pin_tab=sidebar.pin_tab \
          dup_tab=sidebar.duplicate_tab close_tab=sidebar.close_tab \
          close_others=sidebar.close_other_tabs close_all=sidebar.close_all_tabs \
-         reopen_tab=sidebar.reopen_closed_tab unsplit=sidebar.unsplit \
+         reopen_tab=sidebar.reopen_closed_tab split_with_active=sidebar.split_with_active \
+         unsplit=sidebar.unsplit \
          close_side=sidebar.close_side win_min=window.minimize win_max=window.maximize \
          win_restore=window.restore win_close=window.close settings=settings.menu";
 
