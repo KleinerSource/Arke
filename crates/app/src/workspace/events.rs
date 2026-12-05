@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use arke_core::NavKind;
 use gpui::{Context, Entity, Window};
 
-use super::{Workspace, home, sidebar};
+use super::{Workspace, sidebar};
 use crate::explorer::{Explorer, ExplorerEvent};
 use crate::net_dialog::NetDialogKind;
 use crate::settings::SettingsStore;
@@ -196,7 +196,7 @@ impl Workspace {
                     let path = source
                         .read(cx)
                         .display_path()
-                        .map_or_else(home, Path::to_path_buf);
+                        .map_or_else(super::home, Path::to_path_buf);
                     self.split(tab_ix, path, window, cx);
                 }
             }
