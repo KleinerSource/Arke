@@ -1038,10 +1038,8 @@ fn the_sink_stops_before_overwriting_and_on_cancel() {
     }
     .into();
     // SAFETY: valid COM object created above.
-    assert_eq!(
-        unsafe { dialog.GetOperationStatus() }.unwrap(),
-        PDOPS_RUNNING
-    );
+    let status = unsafe { dialog.GetOperationStatus() }.unwrap();
+    assert_eq!(status, PDOPS_RUNNING);
     let (mut elapsed, mut remaining) = (99u64, 99u64);
     // SAFETY: valid COM object and writable out pointers.
     unsafe { dialog.GetMilliseconds(&raw mut elapsed, &raw mut remaining) }.unwrap();
@@ -1056,16 +1054,15 @@ fn the_sink_stops_before_overwriting_and_on_cancel() {
         "cancelled"
     );
     // SAFETY: valid interface.
+    let mid = unsafe { replacing.UpdateProgress(100, 50) };
     assert_eq!(
-        code(unsafe { replacing.UpdateProgress(100, 50) }),
+        code(mid),
         Err(ERROR_CANCELLED.to_hresult()),
         "cancelled mid-operation"
     );
     // SAFETY: valid COM object created above.
-    assert_eq!(
-        unsafe { dialog.GetOperationStatus() }.unwrap(),
-        PDOPS_CANCELLED
-    );
+    let status = unsafe { dialog.GetOperationStatus() }.unwrap();
+    assert_eq!(status, PDOPS_CANCELLED);
 }
 
 /// Cancelling before or during an `IFileOperation` copy stops the copy without leaving a partial

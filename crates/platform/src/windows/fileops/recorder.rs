@@ -439,10 +439,6 @@ impl IOperationsProgressDialog_Impl for ProgressDialog_Impl {
     fn ResumeTimer(&self) -> windows::core::Result<()> {
         Ok(())
     }
-    #[expect(
-        clippy::not_unsafe_ptr_arg_deref,
-        reason = "COM's signature: callers pass valid out pointers"
-    )]
     fn GetMilliseconds(
         &self,
         pullelapsed: *mut u64,
