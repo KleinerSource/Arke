@@ -1468,3 +1468,81 @@ fn the_drop_menu_lists_the_folders_drop_handlers(cx: &mut TestAppContext) {
     assert_eq!(*shell.shell_invoked.lock(), [(200, 3)]);
     assert!(shell.ops().is_empty(), "nothing moved or copied by Arke");
 }
+
+#[gpui::test]
+fn same_unc_share_drag_moves_with_explorer_default(cx: &mut TestAppContext) {
+    use crate::explorer::drop_policy::DragDefault;
+
+    let fs = FakeFs::new();
+    let src_dir = r"\\Qnap\avext\Best\Jav\破解";
+    let same_share_dest = r"\\Qnap\avext\Best\Jav\破解LTX";
+    let other_share_dest = r"\\Qnap\av\dest";
+    let item = PathBuf::from(src_dir).join("FSDSS-896");
+    fs.insert_dir(src_dir, vec![dir("FSDSS-896")]);
+    fs.insert_dir(same_share_dest, vec![]);
+    fs.insert_dir(other_share_dest, vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), src_dir);
+    wait_until(cx, &view, "load", loaded(src_dir));
+
+    let dragged = crate::explorer::DraggedFiles::from_list(view.downgrade(), 0);
+    cx.update(|window, cx| {
+        crate::explorer::drop_for_test(
+            &dragged,
+            ROW,
+            Some(PathBuf::from(same_share_dest)),
+            window,
+            cx,
+        );
+    });
+    wait_shell_in(cx, "same-share move", || !shell.ops().is_empty());
+    assert_eq!(
+        shell.ops()[0],
+        FileOp::Move {
+            sources: vec![item.clone()],
+            dest: PathBuf::from(same_share_dest),
+        }
+    );
+
+    cx.update(|window, cx| {
+        crate::explorer::drop_for_test(
+            &dragged,
+            ROW,
+            Some(PathBuf::from(other_share_dest)),
+            window,
+            cx,
+        );
+    });
+    wait_shell_in(cx, "cross-share copy", || shell.ops().len() > 1);
+    assert_eq!(
+        shell.ops()[1],
+        FileOp::Copy {
+            sources: vec![item.clone()],
+            dest: PathBuf::from(other_share_dest),
+        }
+    );
+
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.drag_default = DragDefault::Copy, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        crate::explorer::drop_for_test(
+            &dragged,
+            ROW,
+            Some(PathBuf::from(same_share_dest)),
+            window,
+            cx,
+        );
+    });
+    wait_shell_in(cx, "always-copy preset copies", || shell.ops().len() > 2);
+    assert_eq!(
+        shell.ops()[2],
+        FileOp::Copy {
+            sources: vec![item],
+            dest: PathBuf::from(same_share_dest),
+        }
+    );
+}

@@ -478,25 +478,7 @@ fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
     }
     let running = row.state == JobState::Running;
     let failed = matches!(row.state, JobState::Failed(_));
-    let trailing = match &row.state {
-        JobState::Running if !row.stopping => Some(cancel_button(ix, &row, cx)),
-        // Failed on some items: Retry those (what was done, if anything, stays undoable via
-        // Ctrl+Z).
-        JobState::Failed(_) if row.retry => Some(retry_button(ix, row.id, cx)),
-        // Finished and still undoable: Undo, the same as Ctrl+Z but for this operation.
-        _ if row.undo.is_some() => row.undo.map(|undo| undo_button(ix, row.id, undo, cx)),
-        // A finished undo that can still be redone: Redo, the same as Ctrl+Y.
-        _ if row.redo.is_some() => row.redo.map(|redo| redo_button(ix, row.id, redo, cx)),
-        JobState::Done { .. } => Some(
-            svg()
-                .path(Icon::Check.path())
-                .size(theme::icon())
-                .flex_none()
-                .text_color(theme::text_subtle())
-                .into_any_element(),
-        ),
-        _ => None,
-    };
+    let trailing = row_trailing(ix, &row, cx);
     let tint = if failed {
         theme::danger()
     } else {
@@ -694,6 +676,61 @@ fn clear_button(enabled: bool, cx: &mut Context<Explorer>) -> AnyElement {
     .debug_selector(|| "op-center-clear".to_owned())
     .a11y_button(t!("ops.center_clear"))
     .a11y_disabled(!enabled)
+    .into_any_element()
+}
+
+/// Trailing control for a job row (Start now / Cancel while queued, Cancel while running,
+/// Retry on partial failure, Undo/Redo when reversible, or a check mark).
+fn row_trailing(ix: usize, row: &Row, cx: &mut Context<Explorer>) -> Option<AnyElement> {
+    match &row.state {
+        JobState::Running if !row.stopping && row.queued => Some(queued_actions(ix, row, cx)),
+        JobState::Running if !row.stopping => Some(cancel_button(ix, row, cx)),
+        // Failed on some items: Retry those (what was done, if anything, stays undoable via
+        // Ctrl+Z).
+        JobState::Failed(_) if row.retry => Some(retry_button(ix, row.id, cx)),
+        // Finished and still undoable: Undo, the same as Ctrl+Z but for this operation.
+        _ if row.undo.is_some() => row.undo.map(|undo| undo_button(ix, row.id, undo, cx)),
+        // A finished undo that can still be redone: Redo, the same as Ctrl+Y.
+        _ if row.redo.is_some() => row.redo.map(|redo| redo_button(ix, row.id, redo, cx)),
+        JobState::Done { .. } => Some(
+            svg()
+                .path(Icon::Check.path())
+                .size(theme::icon())
+                .flex_none()
+                .text_color(theme::text_subtle())
+                .into_any_element(),
+        ),
+        _ => None,
+    }
+}
+
+/// "Start now" and "Cancel" side by side for a job waiting in the queue.
+fn queued_actions(ix: usize, row: &Row, cx: &mut Context<Explorer>) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(theme::s_4())
+        .child(start_now_button(ix, row, cx))
+        .child(cancel_button(ix, row, cx))
+        .into_any_element()
+}
+
+/// "Start now" on a queued row: bypasses the same-drive queue and pause so it runs in parallel.
+fn start_now_button(ix: usize, row: &Row, cx: &mut Context<Explorer>) -> AnyElement {
+    let progress = Arc::clone(&row.progress);
+    text_button(
+        ("op-center-start", usize::try_from(row.id).unwrap_or(0)),
+        t!("ops.start_now").into_owned(),
+        true,
+        cx.listener(move |_, _: &ClickEvent, _, cx| {
+            progress.start_now.store(true, Ordering::Relaxed);
+            crate::op_queue::wake();
+            cx.notify();
+        }),
+    )
+    .debug_selector(move || format!("op-center-start-{ix}"))
+    .a11y_button(t!("ops.start_now"))
     .into_any_element()
 }
 

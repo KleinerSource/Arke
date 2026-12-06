@@ -965,7 +965,7 @@ pub(crate) struct Settings {
     pub(crate) confirm_recycle: bool,
     /// Ask when a rename changes the extension.
     pub(crate) warn_extension_change: bool,
-    /// Copies, moves and deletes on the same physical drive run one after another.
+    /// Copies and moves on the same physical drive run one after another.
     pub(crate) queue_same_drive: bool,
     /// Read copies back and compare them with their sources.
     pub(crate) verify_copies: bool,
@@ -1184,7 +1184,7 @@ impl Default for Settings {
             drag_default: crate::explorer::drop_policy::DragDefault::Explorer,
             confirm_recycle: false,
             warn_extension_change: true,
-            queue_same_drive: true,
+            queue_same_drive: false,
             verify_copies: false,
             external_copy: String::new(),
             double_click_up: false,

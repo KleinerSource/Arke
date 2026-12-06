@@ -692,6 +692,31 @@ fn handler_progid(path: &Path) -> Option<String> {
     (!progid.is_empty()).then_some(progid)
 }
 
+/// Queue key for `path`: local drive letters map to their physical disk number (falling back to
+/// the uppercase drive letter); mapped network drives resolve to their UNC share root; UNC paths
+/// keep each `\\server\share` independent so distinct shares on one NAS can run in parallel.
+fn drive_key_with(
+    path: &Path,
+    physical: impl FnOnce(char) -> Option<String>,
+    unc: impl FnOnce(&Path) -> Option<PathBuf>,
+) -> String {
+    let volume = arke_core::watches::volume_key(path).unwrap_or_default();
+    match volume.strip_suffix(':').and_then(|l| l.chars().next()) {
+        Some(letter) if volume.len() == 2 => {
+            if let Some(target) = unc(path)
+                && let Some(share) = arke_core::watches::volume_key(&target)
+            {
+                return share;
+            }
+            // Two partitions of one local disk share one physical drive.
+            physical(letter).unwrap_or(volume)
+        }
+        // Keep each UNC share (\\server\share) distinct: a NAS often backs different shares
+        // with different disks/pools, so they should not block each other.
+        _ => volume,
+    }
+}
+
 impl Shell for WinShell {
     fn quick_access_pinned(&self) -> Option<Vec<PathBuf>> {
         quick_access::read_pins()
@@ -1025,18 +1050,11 @@ impl Shell for WinShell {
             !arke_core::fs::is_ui_thread(),
             "drive_key must not run on the UI thread"
         );
-        let volume = arke_core::watches::volume_key(path).unwrap_or_default();
-        match volume.strip_suffix(':').and_then(|l| l.chars().next()) {
-            // Two partitions of one disk are one drive.
-            Some(letter) if volume.len() == 2 => {
-                crate::platform::windows::eject::physical_device(letter).unwrap_or(volume)
-            }
-            // Shares on one server share its disks.
-            _ => volume
-                .strip_prefix(r"\\")
-                .and_then(|rest| rest.split('\\').next())
-                .map_or_else(|| volume.clone(), |server| format!(r"\\{server}")),
-        }
+        drive_key_with(
+            path,
+            crate::platform::windows::eject::physical_device,
+            |p| arke_core::net::NetProbe::unc(&crate::platform::windows::net::WinNetProbe, p),
+        )
     }
 
     fn file_op_tracked(
@@ -3246,6 +3264,36 @@ mod network_shortcut_tests {
                 remote: true,
                 space: None,
             }
+        );
+    }
+
+    #[test]
+    fn drive_key_keeps_nas_shares_distinct_and_matches_mapped_drives() {
+        let physical = |letter: char| match letter {
+            'C' | 'D' => Some("disk0".to_owned()),
+            _ => None,
+        };
+        let unc = |path: &Path| {
+            let s = path.to_str()?;
+            s.strip_prefix(r"E:\")
+                .map(|rest| PathBuf::from(r"\\Qnap\Software").join(rest))
+        };
+
+        assert_ne!(
+            drive_key_with(Path::new(r"\\Qnap\avext\a"), physical, unc),
+            drive_key_with(Path::new(r"\\Qnap\AVExt2\b"), physical, unc)
+        );
+        assert_eq!(
+            drive_key_with(Path::new(r"\\Qnap\avext\a"), physical, unc),
+            drive_key_with(Path::new(r"\\qnap\AVEXT\b"), physical, unc)
+        );
+        assert_eq!(
+            drive_key_with(Path::new(r"E:\foo\a.txt"), physical, unc),
+            drive_key_with(Path::new(r"\\Qnap\Software\bar"), physical, unc)
+        );
+        assert_eq!(
+            drive_key_with(Path::new(r"C:\a"), physical, unc),
+            drive_key_with(Path::new(r"D:\b"), physical, unc)
         );
     }
 }

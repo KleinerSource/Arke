@@ -679,6 +679,8 @@ pub struct OpProgress {
     pub bytes_total: std::sync::atomic::AtomicU64,
     /// Waiting in the operation queue for another job on the same drive (or a paused queue).
     pub queued: std::sync::atomic::AtomicBool,
+    /// Start immediately from the operation queue, bypassing same-drive serialization and pause.
+    pub start_now: std::sync::atomic::AtomicBool,
     /// Copied; now reading the copies back to compare ("Verify after copy").
     pub verifying: std::sync::atomic::AtomicBool,
     /// Reading what is in the destination before a copy or move, to find the names taken there.

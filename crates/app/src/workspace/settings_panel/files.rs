@@ -306,6 +306,9 @@ fn file_ops_rows(
             Some(t!("settings.queue_same_drive_desc")),
             switch("queue-same-drive", s.queue_same_drive, |st| {
                 st.queue_same_drive = !st.queue_same_drive;
+                if !st.queue_same_drive {
+                    crate::op_queue::release_serialized();
+                }
             }),
         ),
         card(

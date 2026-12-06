@@ -115,7 +115,7 @@ impl Queue {
                 self.changed.notify_all();
                 return None;
             }
-            if state.may_start(ticket) {
+            if progress.start_now.load(Ordering::Relaxed) || state.may_start(ticket) {
                 let me = state.take_waiter(ticket)?;
                 state.running.push((ticket, me.keys));
                 drop(state);
@@ -142,6 +142,17 @@ impl Queue {
 
     /// Something changed for a waiting job (Cancel pressed): check now instead of at the next poll.
     pub(crate) fn wake(&self) {
+        self.changed.notify_all();
+    }
+
+    /// Lets jobs waiting only for the same-drive queue start in parallel (turning the setting
+    /// off); still respects pause.
+    pub(crate) fn release_serialized(&self) {
+        let mut state = self.state.lock();
+        for waiter in &mut state.waiting {
+            waiter.serialize = false;
+        }
+        drop(state);
         self.changed.notify_all();
     }
 }
@@ -173,6 +184,11 @@ pub(crate) fn paused() -> bool {
 pub(crate) fn wake() {
     queue().wake();
     archive_queue().wake();
+}
+
+/// Lets jobs waiting only for the same-drive queue start in parallel.
+pub(crate) fn release_serialized() {
+    queue().release_serialized();
 }
 
 /// Extractions and compressions (#407): one at a time per tab, the next waiting in line. Apart
@@ -326,5 +342,46 @@ mod tests {
         }
         queue.set_paused(false);
         assert!(started.join().unwrap());
+    }
+
+    #[test]
+    fn start_now_bypasses_queue_and_pause() {
+        let queue = Arc::new(Queue::default());
+        queue.set_paused(true);
+        let first = OpProgress::default();
+        first.start_now.store(true, Ordering::Relaxed);
+        let _held = queue.enter(vec!["disk1".into()], true, &first).unwrap();
+
+        let second = Arc::new(OpProgress::default());
+        let started = {
+            let (queue, second) = (Arc::clone(&queue), Arc::clone(&second));
+            std::thread::spawn(move || queue.enter(vec!["disk1".into()], true, &second).is_some())
+        };
+        while !second.queued.load(Ordering::Relaxed) {
+            std::thread::yield_now();
+        }
+        second.start_now.store(true, Ordering::Relaxed);
+        queue.wake();
+        assert!(started.join().unwrap());
+        assert!(!second.queued.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn release_serialized_starts_waiting_jobs_in_parallel() {
+        let queue = Arc::new(Queue::default());
+        let first = OpProgress::default();
+        let _held = queue.enter(vec!["disk1".into()], true, &first).unwrap();
+
+        let second = Arc::new(OpProgress::default());
+        let started = {
+            let (queue, second) = (Arc::clone(&queue), Arc::clone(&second));
+            std::thread::spawn(move || queue.enter(vec!["disk1".into()], true, &second).is_some())
+        };
+        while !second.queued.load(Ordering::Relaxed) {
+            std::thread::yield_now();
+        }
+        queue.release_serialized();
+        assert!(started.join().unwrap());
+        assert!(!second.queued.load(Ordering::Relaxed));
     }
 }

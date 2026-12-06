@@ -205,3 +205,24 @@ fn the_ops_list_fits_a_short_narrow_window(cx: &mut TestAppContext) {
         "the header's buttons inside the list: {actions:?} / {panel:?}"
     );
 }
+
+#[gpui::test]
+fn queued_job_offers_start_now(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering;
+
+    let (view, cx) = pane(cx, 1200., 800.);
+    let progress = cx.update(|_, cx| {
+        let (_, progress) = OpCenter::begin(cx, "op.copy", Some(("a.txt".to_owned(), 1)));
+        progress.queued.store(true, Ordering::Relaxed);
+        progress
+    });
+    open_list(cx, &view);
+
+    assert!(drawn(cx, "op-center-start-0"), "Start now button shown");
+    assert!(drawn(cx, "op-center-action-0"), "Cancel button shown");
+
+    let start = bounds(cx, "op-center-start-0");
+    cx.simulate_click(start.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(progress.start_now.load(Ordering::Relaxed));
+}

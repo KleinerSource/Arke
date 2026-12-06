@@ -8883,6 +8883,14 @@ ops.queue_pause:
   es: Pausar cola
   pt-BR: Pausar fila
   ja: キューを一時停止
+ops.start_now:
+  en: "Start now"
+  zh-TW: "立即開始"
+  zh-CN: "立即开始"
+  de: Jetzt starten
+  es: Iniciar ahora
+  pt-BR: Iniciar agora
+  ja: 今すぐ開始
 ops.queue_resume:
   en: "Resume queue"
   zh-TW: "繼續佇列"

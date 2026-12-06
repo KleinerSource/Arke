@@ -594,10 +594,15 @@ impl JobEnv {
     fn turn(
         &self,
         paths: &[PathBuf],
+        serialize: bool,
         progress: &OpProgress,
     ) -> Result<crate::op_queue::Turn<'static>, OpOutcome> {
-        let keys = crate::op_queue::drive_keys(&*self.shell, paths.iter().map(PathBuf::as_path));
-        crate::op_queue::enter(keys, self.serialize, progress).ok_or(OpOutcome::Cancelled)
+        let keys = if serialize {
+            crate::op_queue::drive_keys(&*self.shell, paths.iter().map(PathBuf::as_path))
+        } else {
+            Vec::new()
+        };
+        crate::op_queue::enter(keys, serialize, progress).ok_or(OpOutcome::Cancelled)
     }
 
     /// Runs an operation: hands copies and moves to the external copy program when set, otherwise
@@ -644,7 +649,8 @@ impl JobEnv {
             }
         }
         let _turn = if op.listed() {
-            match self.turn(&op_paths(op), progress) {
+            let serialize = self.serialize && is_transfer(op);
+            match self.turn(&op_paths(op), serialize, progress) {
                 Ok(turn) => Some(turn),
                 Err(outcome) => return (Ok(outcome), None, false, None, None),
             }
@@ -728,7 +734,8 @@ impl JobEnv {
         earlier: &[(super::conflicts::Conflict, super::conflicts::Choice)],
     ) -> (Result<OpOutcome, ShellError>, Option<Vec<Arc<str>>>) {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _turn = match self.turn(&op_paths(op), progress) {
+            let serialize = self.serialize && is_transfer(op);
+            let _turn = match self.turn(&op_paths(op), serialize, progress) {
                 Ok(turn) => turn,
                 Err(outcome) => return (Ok(outcome), None),
             };
@@ -749,7 +756,8 @@ impl JobEnv {
     /// Runs an undo after waiting for its turn on the drives it touches. Background thread.
     fn undo(&self, undo: &Undo, progress: &Arc<OpProgress>) -> Result<OpOutcome, ShellError> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _turn = match self.turn(&crate::op_queue::undo_paths(undo), progress) {
+            let serialize = self.serialize && matches!(undo, Undo::PutBack(_));
+            let _turn = match self.turn(&crate::op_queue::undo_paths(undo), serialize, progress) {
                 Ok(turn) => turn,
                 Err(outcome) => return Ok(outcome),
             };
@@ -757,6 +765,10 @@ impl JobEnv {
         }))
         .unwrap_or_else(|_| Err(job_crashed()))
     }
+}
+
+const fn is_transfer(op: &FileOp) -> bool {
+    matches!(op, FileOp::Copy { .. } | FileOp::Move { .. })
 }
 
 /// Writes virtual files to a folder of Arke's own, then moves them into `dest`: what a drop and
