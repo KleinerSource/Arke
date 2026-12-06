@@ -711,7 +711,8 @@ impl JobEnv {
     ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let paths = op_paths(&settled.op);
-            let _turn = match self.turn(&paths, progress) {
+            let serialize = self.serialize && is_transfer(&settled.op);
+            let _turn = match self.turn(&paths, serialize, progress) {
                 Ok(turn) => turn,
                 Err(outcome) => return (Ok(outcome), None),
             };
