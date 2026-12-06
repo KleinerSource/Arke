@@ -303,6 +303,7 @@ const STAYS_LOCAL: &[&str] = &[
     // Shorthands for `op_view::text_button`, which draws a subtle Button.
     "explorer/op_view.rs failures_toggle",
     "explorer/op_view.rs clear_button",
+    "explorer/op_view.rs start_now_button",
     "explorer/op_view.rs cancel_button",
     "explorer/op_view.rs retry_button",
     "explorer/op_view.rs undo_button",
